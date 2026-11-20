@@ -508,8 +508,8 @@ Wayp
 · .wayp-select-unit
 · .wayp-action-btn
 · .wayp-action-btn.is-unlocked
-· .wayp-action-btn.is-locked
-· .wayp-tri-subrow
+· .wayp-action-btn.is-lockedc
+· .wayp-tri-subrowc
 · .wayp-obs-btn
 · .wayp-status
 
@@ -542,6 +542,31 @@ Core externas
 
 Core internas
 · handleBinaryMessage: Decodifica tramas binarias ArrayBuffer (en particular MSG_TELEMETRY), actualiza GPS y viento en state y emite telemetry, ackUpdate y windUpdate
+
+Core refactorización
+*  navCore.getDefaultWaypoints: Devuelve una copia nueva del array base DEFAULT_WcAYPOINTS con los 6 waypoints de regata (Port, Cometee, Pin, Windward, Gate, Aux). Sustituye a los literales/copias locales de DEFAULT_WAYPOINTS en dash.js y time.js y a la inicialización de DEFAULT_WAYPOINTS en wayp.js.   
+*  navCore.isFiniteNum: Comprueba si un valor es de tipo number y finito (Number.isFinite). Sustituye a isFiniteNum en wayp.js y map.js.   
+*  navCore.clamp: Limita un valor numérico al intervalo cerrado [min, max]. Sustituye a windClampZoom en wind.js y a los recortes inline de zoom (Math.max(state.minZoom, Math.min(state.maxZoom, ...))) en map.js.   
+*  navCore.normalizeDeg: Normaliza un ángulo en grados al rango [0, 360) o devuelve fallback (por defecto null) si no es finito. Sustituye a normalizeDeg en dash.js y time.js.   
+*  navCore.normalizeAngle: Normaliza un ángulo en grados al rango [0, 360) devolviendo 0 si no es finito. Sustituye a normalizeAngle en wayp.js y map.js.   
+*  navCore.signedAngleDiffDeg: Calcula la diferencia angular con signo entre un rumbo objetivo y el rumbo actual dentro de [-180, 180], o null si alguno no es finito. Sustituye a signedAngleDiffDeg en dash.js y time.js.   
+*  navCore.pad2: Formatea el valor absoluto de un número a dos dígitos con cero a la izquierda. Sustituye a pad2 en dash.js y time.js.   
+*  navCore.formatUtcHms: Convierte segundos del día o una instancia Date válida a formato HH:MM:SS UTC (o --:--:-- si no es válido). Sustituye a formatUtcHms en dash.js y time.js y a windFormatUtcTime en wind.js.   
+*  navCore.formatSignedHms: Convierte una diferencia en segundos con signo a formato [±]HH:MM:SS (o el fallback indicado). Sustituye a formatSignedHms en dash.js.   
+*  navCore.formatTimer: Formatea un cronómetro en segundos con signo a MM:SS, o a [±]HH:MM:SS si su magnitud alcanza una hora. Sustituye a formatTimer en time.js.   
+*  navCore.formatDurationMmSs: Convierte una duración no negativa en segundos a formato MM:SS (o --:-- si es negativa o no finita). Sustituye a formatDurationMmSs en time.js.   
+*  navCore.formatDeg3: Formatea un ángulo en grados a tres dígitos rellenados con cero seguidos de ° (o fallback, por defecto ---°). Sustituye a formatDeg3 en dash.js y time.js y a formatAngle3 en wayp.js.   
+*  navCore.formatSignedDeg: Formatea un valor angular con signo en grados enteros (+X°, -X°, 0° o fallback, por defecto --°). Sustituye a formatSignedDeg en dash.js.   
+*  navCore.formatKnots: Formatea una velocidad en nudos con el número de decimales indicado (por defecto 2, con fallbacks --.-- kn o --.- kn). Sustituye a formatKnots en dash.js y a los formateos de nudos en time.js y map.js.   
+*  navCore.formatCoordDmm (y alias navCore.formatCoord): Formatea una coordenada decimal en grados, minutos y décimas de minuto (DD°MM.m'N/S o DDD°MM.m'E/W), con fallback personalizable. Sustituye a formatCoord en dash.js y time.js y a formatDmm en wayp.js y map.js.   
+*  navCore.formatLatLonDmm: Formatea un par (lat, lon) en formato DD°MM.m' N/S, DDD°MM.m' E/W (o fallback, por defecto —, —). Sustituye a formatLatLonDmm en wayp.js y map.js.   
+*  navCore.parseCoordinateInput: Parsea una cadena de coordenada en formato decimal o grados/minutos (DD°MM.m' N/S/E/W) validando límites de latitud (±90) o longitud (±180). Sustituye a parseCoordinateInput en wayp.js.   
+*  navCore.toMeters: Convierte una distancia positiva según su unidad (km, m o NM por defecto) a metros. Sustituye a toMeters en wayp.js.   
+*  navCore.toLocalMeters: Convierte coordenadas geográficas (lat, lon) a desplazamientos locales (x, y) en metros respecto a un origen (refLat, refLon). Sustituye a toLocalMeters en time.js, latLonToMeters en map.js y a las conversiones locales en wind.js y wayp.js.   
+*  navCore.toLatLon: Convierte coordenadas locales en metros (x, y) a latitud y longitud respecto a un punto de referencia (refLat, refLon). Sustituye a toLatLon en time.js.   
+*  navCore.computeBearingAndDistance: Calcula marcación verdadera en grados y distancia entre dos puntos geográficos mediante Haversine, devolviendo bearing, bearingDeg, distanceM, distanceNm y distanceKm. Sustituye a computeDistanceAndBearing en dash.js, bearingAndDistanceM en time.js y computeBearingAndDistance en wayp.js y map.js.   
+*  navCore.destinationPoint: Calcula las coordenadas (lat, lon) de un punto destino a partir de un origen, marcación verdadera en grados y distancia en metros. Sustituye a destinationPoint en wayp.js. 
+
 
 Dash
 · window.onDashTelemetryUpdate: Callback global asignado en init que recibe un objeto de telemetría, actualiza state y refresca la vista.
