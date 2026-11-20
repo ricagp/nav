@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Dash — Regatta</title>
+    <link rel="stylesheet" href="dash.css" />
+</head>
+<body>
+    <main class="dash-view" aria-label="Panel de regata">
+        <section class="dash-grid" role="table" aria-label="Telemetría en dos columnas">
+            <!-- Fila 1: UTC / Start -->
+            <div class="dash-row" role="row">
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">UTC</span>
+                    <span id="dashUtc" class="dash-value">--:--:--</span>
+                </div>
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">Start</span>
+                    <span id="dashStart" class="dash-value">--:--:--</span>
+                </div>
+            </div>
+
+            <!-- Fila 2: Lat / Long -->
+            <div class="dash-row" role="row">
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">Lat</span>
+                    <span id="dashLat" class="dash-value">--°--.-'N</span>
+                </div>
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">Long</span>
+                    <span id="dashLon" class="dash-value">---°--.-'W</span>
+                </div>
+            </div>
+
+            <!-- Fila 3: COG / Target n, demora, distancia (NM y m) -->
+            <div class="dash-row" role="row">
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">COG</span>
+                    <span id="dashCog" class="dash-value dash-value--accent">---°</span>
+                </div>
+                <div class="dash-cell" role="cell">
+                    <div class="dash-target-group">
+                        <select id="dashTargetSelect" class="dash-target-select" aria-label="Seleccionar target 0 a 5">
+                            <option value="0">Target 0</option>
+                            <option value="1">Target 1</option>
+                            <option value="2">Target 2</option>
+                            <option value="3">Target 3</option>
+                            <option value="4">Target 4</option>
+                            <option value="5">Target 5</option>
+                        </select>
+                        <span id="dashTargetMetrics" class="dash-target-metrics">---°, --- NM (--- m)</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Fila 4: Wind (Spd / Dir) -->
+            <div class="dash-row" role="row">
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">Wind</span>
+                    <span id="dashWindSpd" class="dash-value">--.- kn</span>
+                </div>
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">Dir</span>
+                    <span id="dashWindDir" class="dash-value">---°</span>
+                </div>
+            </div>
+
+            <!-- Fila 5: SOG / VMG -->
+            <div class="dash-row" role="row">
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">SOG</span>
+                    <span id="dashSog" class="dash-value">--.-- kn</span>
+                </div>
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">VMG</span>
+                    <span id="dashVmg" class="dash-value dash-value--ok">--.-- kn</span>
+                </div>
+            </div>
+
+            <!-- Fila 6: Heel / Trim -->
+            <div class="dash-row" role="row">
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">Heel</span>
+                    <span id="dashHeel" class="dash-value">--°</span>
+                </div>
+                <div class="dash-cell" role="cell">
+                    <span class="dash-label">Trim</span>
+                    <span id="dashTrim" class="dash-value">--°</span>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="test_dash.js"></script>
+    <script src="dash.js"></script>
+</body>
+</html>

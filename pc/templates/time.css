@@ -1,0 +1,216 @@
+/* Estilos de la vista time — Regatta (time.css) */
+
+:root {
+    --time-bg: #08111a;
+    --time-surface: #0e1c2b;
+    --time-surface-alt: #132538;
+    --time-border: #233c54;
+    --time-text: #eef5fc;
+    --time-muted: #8fa6bd;
+    --time-accent: #38bdf8;
+    --time-ok: #34d399;
+    --time-warn: #fbbf24;
+    --time-danger: #f87171;
+    --time-btn-bg: #15293e;
+    --time-btn-active: #1e3b59;
+}
+
+* {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background-color: var(--time-bg);
+    color: var(--time-text);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow-x: hidden;
+}
+
+.time-view {
+    min-height: 100dvh;
+    width: 100%;
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+/* Fila superior: 4 botones de reset del crono */
+.time-controls {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+}
+
+.time-reset-btn {
+    min-height: 54px;
+    border: 1px solid var(--time-border);
+    border-radius: 8px;
+    background-color: var(--time-btn-bg);
+    color: var(--time-accent);
+    font-size: clamp(1.05rem, 3vw, 1.45rem);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color 0.12s ease, transform 0.08s ease, border-color 0.12s ease;
+}
+
+.time-reset-btn:hover {
+    border-color: var(--time-accent);
+}
+
+.time-reset-btn:active {
+    background-color: var(--time-btn-active);
+    transform: scale(0.98);
+}
+
+.time-reset-btn--zero {
+    color: var(--time-warn);
+    border-color: rgba(251, 191, 36, 0.45);
+}
+
+/* Tabla de 2 columnas */
+.time-grid {
+    flex: 1;
+    display: grid;
+    grid-template-rows: repeat(6, minmax(58px, 1fr));
+    border: 1px solid var(--time-border);
+    border-radius: 10px;
+    overflow: hidden;
+    background-color: var(--time-surface);
+}
+
+.time-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--time-border);
+    min-height: 58px;
+}
+
+.time-row:last-child {
+    border-bottom: none;
+}
+
+.time-row--ocs {
+    background-color: rgba(248, 113, 113, 0.14);
+}
+
+.time-cell {
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.time-cell + .time-cell {
+    border-left: 1px solid var(--time-border);
+    background-color: rgba(19, 37, 56, 0.45);
+}
+
+.time-label {
+    font-size: clamp(0.82rem, 2.1vw, 1rem);
+    font-weight: 600;
+    color: var(--time-muted);
+    white-space: nowrap;
+}
+
+.time-value {
+    font-size: clamp(1rem, 2.9vw, 1.5rem);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--time-text);
+    white-space: nowrap;
+    text-align: right;
+}
+
+.time-ttg-main {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.time-ttg-val {
+    font-size: clamp(1rem, 2.9vw, 1.45rem);
+    font-weight: 800;
+    color: var(--time-text);
+}
+
+.time-burn {
+    font-size: clamp(0.85rem, 2.2vw, 1.1rem);
+    font-weight: 700;
+}
+
+.time-burn--ok {
+    color: var(--time-ok);
+}
+
+.time-burn--tight {
+    color: var(--time-warn);
+}
+
+.time-burn--late {
+    color: var(--time-danger);
+}
+
+.time-ref-val {
+    font-size: clamp(0.95rem, 2.7vw, 1.38rem);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--time-accent);
+    white-space: nowrap;
+    text-align: right;
+}
+
+.time-value--negative {
+    color: var(--time-warn);
+}
+
+.time-value--ocs {
+    color: var(--time-danger);
+}
+
+@media (max-width: 600px) {
+    .time-view {
+        padding: 6px;
+        gap: 6px;
+    }
+
+    .time-reset-btn {
+        min-height: 48px;
+    }
+
+    .time-cell {
+        padding: 6px 8px;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 2px;
+    }
+
+    .time-cell + .time-cell {
+        align-items: flex-end;
+    }
+
+    .time-value,
+    .time-ref-val {
+        text-align: left;
+    }
+
+    .time-cell + .time-cell .time-value,
+    .time-cell + .time-cell .time-ref-val {
+        text-align: right;
+    }
+}

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Time — Regatta</title>
+    <link rel="stylesheet" href="time.css" />
+</head>
+<body>
+    <main class="time-view" aria-label="Control de salida y tiempos de llegada">
+        <!-- 4 botones de reset del crono -->
+        <section class="time-controls" aria-label="Reset del cronómetro">
+            <button type="button" class="time-reset-btn" data-reset-sec="-600">-10'</button>
+            <button type="button" class="time-reset-btn" data-reset-sec="-300">-5'</button>
+            <button type="button" class="time-reset-btn" data-reset-sec="-60">-1'</button>
+            <button type="button" class="time-reset-btn time-reset-btn--zero" data-reset-sec="0">0</button>
+        </section>
+
+        <section class="time-grid" role="table" aria-label="Datos de salida en dos columnas">
+            <!-- Fila 1: TIMER / UTC -->
+            <div class="time-row" role="row">
+                <div class="time-cell" role="cell">
+                    <span class="time-label">TIMER</span>
+                    <span id="timeTimer" class="time-value">--:--</span>
+                </div>
+                <div class="time-cell" role="cell">
+                    <span class="time-label">UTC</span>
+                    <span id="timeUtc" class="time-value">--:--:--</span>
+                </div>
+            </div>
+
+            <!-- Fila 2: TTG Line (Time to Burn) / Distancia m y Marcación -->
+            <div id="timeLineRow" class="time-row" role="row">
+                <div class="time-cell" role="cell">
+                    <span class="time-label">TTG Line</span>
+                    <span class="time-ttg-main">
+                        <span id="timeTtgLine" class="time-ttg-val">--:--</span>
+                        <span id="timeBurnLine" class="time-burn">(--:--)</span>
+                    </span>
+                </div>
+                <div class="time-cell" role="cell">
+                    <span id="timeLineRef" class="time-ref-val">---m ---°</span>
+                </div>
+            </div>
+
+            <!-- Fila 3: TTG Pin (Time to Burn) / Distancia m y Marcación -->
+            <div class="time-row" role="row">
+                <div class="time-cell" role="cell">
+                    <span class="time-label">TTG Pin</span>
+                    <span class="time-ttg-main">
+                        <span id="timeTtgPin" class="time-ttg-val">--:--</span>
+                        <span id="timeBurnPin" class="time-burn">(--:--)</span>
+                    </span>
+                </div>
+                <div class="time-cell" role="cell">
+                    <span id="timePinRef" class="time-ref-val">---m ---°</span>
+                </div>
+            </div>
+
+            <!-- Fila 4: TTG Com (Time to Burn) / Distancia m y Marcación -->
+            <div class="time-row" role="row">
+                <div class="time-cell" role="cell">
+                    <span class="time-label">TTG Com</span>
+                    <span class="time-ttg-main">
+                        <span id="timeTtgCom" class="time-ttg-val">--:--</span>
+                        <span id="timeBurnCom" class="time-burn">(--:--)</span>
+                    </span>
+                </div>
+                <div class="time-cell" role="cell">
+                    <span id="timeComRef" class="time-ref-val">---m ---°</span>
+                </div>
+            </div>
+
+            <!-- Fila 5: SOG / VMG línea -->
+            <div class="time-row" role="row">
+                <div class="time-cell" role="cell">
+                    <span class="time-label">SOG</span>
+                    <span id="timeSog" class="time-value">--.-- kn</span>
+                </div>
+                <div class="time-cell" role="cell">
+                    <span class="time-label">VMG línea</span>
+                    <span id="timeVmgLine" class="time-value">--.-- kn</span>
+                </div>
+            </div>
+
+            <!-- Fila 6: Lat / Long -->
+            <div class="time-row" role="row">
+                <div class="time-cell" role="cell">
+                    <span class="time-label">Lat</span>
+                    <span id="timeLat" class="time-value">--°--.-'N</span>
+                </div>
+                <div class="time-cell" role="cell">
+                    <span class="time-label">Long</span>
+                    <span id="timeLon" class="time-value">---°--.-'W</span>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="test_time.js"></script>
+    <script src="time.js"></script>
+</body>
+</html>
