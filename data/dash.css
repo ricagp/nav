@@ -1,0 +1,179 @@
+/* Estilos de la vista dash — Regatta (dash.css) */
+
+:root {
+    --dash-bg: #08111a;
+    --dash-surface: #0e1c2b;
+    --dash-surface-alt: #132538;
+    --dash-border: #233c54;
+    --dash-text: #eef5fc;
+    --dash-muted: #8fa6bd;
+    --dash-accent: #38bdf8;
+    --dash-accent-soft: rgba(56, 189, 248, 0.14);
+    --dash-warn: #fbbf24;
+    --dash-ok: #34d399;
+}
+
+* {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background-color: var(--dash-bg);
+    color: var(--dash-text);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow-x: hidden;
+}
+
+.dash-view {
+    min-height: 100dvh;
+    width: 100%;
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+}
+
+.dash-grid {
+    flex: 1;
+    display: grid;
+    grid-template-rows: repeat(6, minmax(64px, 1fr));
+    border: 1px solid var(--dash-border);
+    border-radius: 10px;
+    overflow: hidden;
+    background-color: var(--dash-surface);
+}
+
+.dash-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--dash-border);
+    min-height: 64px;
+}
+
+.dash-row:last-child {
+    border-bottom: none;
+}
+
+.dash-cell {
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.dash-cell + .dash-cell {
+    border-left: 1px solid var(--dash-border);
+    background-color: rgba(19, 37, 56, 0.45);
+}
+
+.dash-label {
+    font-size: clamp(0.85rem, 2.2vw, 1.05rem);
+    font-weight: 600;
+    color: var(--dash-muted);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+
+.dash-value {
+    font-size: clamp(1.05rem, 3.2vw, 1.65rem);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--dash-text);
+    white-space: nowrap;
+    text-align: right;
+}
+
+.dash-value--accent {
+    color: var(--dash-accent);
+}
+
+.dash-value--negative {
+    color: var(--dash-warn);
+}
+
+.dash-value--ok {
+    color: var(--dash-ok);
+}
+
+/* Fila 3: Target n + demora + distancia */
+.dash-target-group {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.dash-target-select {
+    background-color: var(--dash-surface-alt);
+    color: var(--dash-accent);
+    border: 1px solid var(--dash-accent);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: clamp(0.95rem, 2.5vw, 1.2rem);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    min-height: 36px;
+}
+
+.dash-target-select:focus {
+    outline: 2px solid var(--dash-accent);
+    outline-offset: 1px;
+}
+
+.dash-target-metrics {
+    font-size: clamp(0.95rem, 2.6vw, 1.35rem);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--dash-text);
+    white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+    .dash-view {
+        padding: 6px;
+    }
+
+    .dash-cell {
+        padding: 6px 8px;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 2px;
+    }
+
+    .dash-cell + .dash-cell {
+        align-items: flex-end;
+    }
+
+    .dash-value {
+        text-align: left;
+    }
+
+    .dash-cell + .dash-cell .dash-value {
+        text-align: right;
+    }
+
+    .dash-target-group {
+        justify-content: flex-end;
+        gap: 4px 6px;
+    }
+
+    .dash-target-select {
+        min-height: 32px;
+        padding: 2px 6px;
+    }
+}

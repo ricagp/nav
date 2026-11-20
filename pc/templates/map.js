@@ -1,11 +1,12 @@
 // Lógica de la vista especializada de mapa (map.html / map.js)
 
 (function () {
-    const EARTH_RADIUS_M = 6371000;
-    const METERS_PER_NM = 1852;
+    const navCore = window.navCore || null;
+    const EARTH_RADIUS_M = navCore && navCore.EARTH_RADIUS_M ? navCore.EARTH_RADIUS_M : 6371000;
+    const METERS_PER_NM = navCore && navCore.METERS_PER_NM ? navCore.METERS_PER_NM : 1852;
     const DEFAULT_VIEW_RADIUS_NM = 1.0;
-    const DEG_TO_RAD = Math.PI / 180;
-    const RAD_TO_DEG = 180 / Math.PI;
+    const DEG_TO_RAD = navCore && navCore.DEG_TO_RAD ? navCore.DEG_TO_RAD : (Math.PI / 180);
+    const RAD_TO_DEG = navCore && navCore.RAD_TO_DEG ? navCore.RAD_TO_DEG : (180 / Math.PI);
     const HIT_RADIUS_PX = 18;
     const RING_STEPS_NM = [0.05, 0.1, 0.25, 0.5, 1, 2, 5];
     const GRID_STEPS_ARCMIN = [0.1, 0.25, 0.5, 1, 2, 5];
@@ -56,16 +57,25 @@
     const ctx = els.canvas.getContext('2d');
 
     function isFiniteNum(v) {
+        if (navCore && typeof navCore.isFiniteNum === 'function') {
+            return navCore.isFiniteNum(v);
+        }
         return typeof v === 'number' && Number.isFinite(v);
     }
 
     function normalizeAngle(deg) {
+        if (navCore && typeof navCore.normalizeDeg === 'function') {
+            return navCore.normalizeDeg(deg, 0);
+        }
         if (!isFiniteNum(deg)) return 0;
         return ((deg % 360) + 360) % 360;
     }
 
     // Formatea coordenada en grados, minutos y décimas de minuto (DD°MM.m' N/S/E/W)
     function formatDmm(val, isLat) {
+        if (navCore && typeof navCore.formatCoordDmm === 'function') {
+            return navCore.formatCoordDmm(val, isLat, '—');
+        }
         if (!isFiniteNum(val)) return '—';
         const hemi = isLat ? (val >= 0 ? 'N' : 'S') : (val >= 0 ? 'E' : 'W');
         const absVal = Math.abs(val);
@@ -86,11 +96,24 @@
     }
 
     function formatLatLonDmm(lat, lon) {
+        if (navCore && typeof navCore.formatLatLonDmm === 'function') {
+            return navCore.formatLatLonDmm(lat, lon, '—, —');
+        }
         return `${formatDmm(lat, true)}, ${formatDmm(lon, false)}`;
     }
 
     // Distancia en metros (Haversine) y marcación verdadera (0..359°) desde punto 1 a punto 2
     function computeBearingAndDistance(lat1, lon1, lat2, lon2) {
+        if (navCore && typeof navCore.computeBearingAndDistance === 'function') {
+            const res = navCore.computeBearingAndDistance(lat1, lon1, lat2, lon2);
+            if (!res || !isFiniteNum(res.bearingDeg) || !isFiniteNum(res.distanceNm)) return null;
+            return {
+                bearingDeg: res.bearingDeg,
+                distanceNm: res.distanceNm,
+                distanceKm: res.distanceKm
+            };
+        }
+
         if (!isFiniteNum(lat1) || !isFiniteNum(lon1) || !isFiniteNum(lat2) || !isFiniteNum(lon2)) {
             return null;
         }
@@ -119,6 +142,9 @@
 
     // Conversión local en metros respecto a un punto de referencia (lat0, lon0)
     function latLonToMeters(lat, lon, lat0, lon0) {
+        if (navCore && typeof navCore.toLocalMeters === 'function') {
+            return navCore.toLocalMeters(lat, lon, lat0, lon0);
+        }
         const dLat = (lat - lat0) * DEG_TO_RAD;
         const dLon = (lon - lon0) * DEG_TO_RAD;
         const meanLat = ((lat + lat0) * 0.5) * DEG_TO_RAD;
@@ -709,19 +735,78 @@
         drawTooltip(hovered, width, height);
     }
 
-    function loadTestDataIfPresent() {
-        if (window.testMapBoat) {
-            state.boat = { ...state.boat, ...window.testMapBoat };
+    function syncFromCoreState() {
+        const navState = navCore && navCore.state ? navCore.state : null;
+        const esp = navState && navState.esp32 ? navState.esp32 : null;
+        const gps = navState && navState.gps ? navState.gps : null;
+        const wind = navState && navState.wind ? navState.wind : null;
+        const wayp = navState && navState.wayp ? navState.wayp : null;
+        const mapState = navState && navState.map ? navState.map : null;
+
+        const lat = isFiniteNum(esp && esp.lat)
+            ? esp.lat
+            : (isFiniteNum(gps && gps.lat) ? gps.lat : (window.testMapBoat ? window.testMapBoat.lat : state.boat.lat));
+        const lon = isFiniteNum(esp && esp.lon)
+            ? esp.lon
+            : (isFiniteNum(gps && gps.lon) ? gps.lon : (window.testMapBoat ? window.testMapBoat.lon : state.boat.lon));
+        const heading = isFiniteNum(esp && esp.heading)
+            ? esp.heading
+            : (isFiniteNum(esp && esp.cog)
+                ? esp.cog
+                : (window.testMapBoat && isFiniteNum(window.testMapBoat.heading) ? window.testMapBoat.heading : state.boat.heading));
+        const sog = isFiniteNum(esp && esp.sog)
+            ? esp.sog
+            : (isFiniteNum(gps && gps.sog)
+                ? gps.sog
+                : (window.testMapBoat && isFiniteNum(window.testMapBoat.sog) ? window.testMapBoat.sog : state.boat.sog));
+
+        state.boat = {
+            ...state.boat,
+            lat,
+            lon,
+            heading: normalizeAngle(heading),
+            sog: isFiniteNum(sog) ? sog : 0
+        };
+
+        const wDir = wind && isFiniteNum(wind.dir)
+            ? wind.dir
+            : (window.testMapWind && isFiniteNum(window.testMapWind.dir) ? window.testMapWind.dir : state.wind.dir);
+        const wSpd = wind && isFiniteNum(wind.spd)
+            ? wind.spd
+            : (window.testMapWind && isFiniteNum(window.testMapWind.spd) ? window.testMapWind.spd : state.wind.spd);
+
+        state.wind = {
+            ...state.wind,
+            dir: normalizeAngle(wDir),
+            spd: isFiniteNum(wSpd) ? wSpd : -1
+        };
+
+        if (wayp && Array.isArray(wayp.waypoints)) {
+            state.waypoints = wayp.waypoints.map((wp) => ({ ...wp }));
+        } else if (Array.isArray(window.testMapWaypoints)) {
+            state.waypoints = window.testMapWaypoints.map((wp) => ({ ...wp }));
         }
-        if (window.testMapWind) {
-            state.wind = { ...state.wind, ...window.testMapWind };
+
+        if (mapState && Array.isArray(mapState.windSamples)) {
+            state.samples = mapState.windSamples.map((s) => ({ ...s }));
+        } else if (Array.isArray(window.testMapWindSamples)) {
+            state.samples = window.testMapWindSamples.map((s) => ({ ...s }));
         }
-        if (Array.isArray(window.testMapWaypoints)) {
-            state.waypoints = window.testMapWaypoints.slice();
-        }
-        if (Array.isArray(window.testMapWindSamples)) {
-            state.samples = window.testMapWindSamples.slice();
-        }
+    }
+
+    function bindCoreEvents() {
+        if (!navCore || typeof navCore.on !== 'function') return;
+
+        const handleStateUpdate = () => {
+            syncFromCoreState();
+            render();
+        };
+
+        navCore.on('telemetry', handleStateUpdate);
+        navCore.on('windUpdate', handleStateUpdate);
+        navCore.on('waypointsUpdate', handleStateUpdate);
+        navCore.on('mapTestSeed', handleStateUpdate);
+        navCore.on('waypTestSeed', handleStateUpdate);
     }
 
     function updatePointerCoords(e) {
@@ -814,7 +899,8 @@
         });
     }
 
-    loadTestDataIfPresent();
+    syncFromCoreState();
+    bindCoreEvents();
     updateLayerButtons();
     updateZoomLabel();
     bindEvents();

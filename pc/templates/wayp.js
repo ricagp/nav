@@ -1,27 +1,31 @@
 // Lógica de la vista de gestión de waypoints (wayp.html / wayp.js)
 
 (function () {
-    const EARTH_RADIUS_M = 6371000;
-    const METERS_PER_NM = 1852;
-    const DEG_TO_RAD = Math.PI / 180;
-    const RAD_TO_DEG = 180 / Math.PI;
+    const navCore = window.navCore || null;
 
-    const DEFAULT_WAYPOINTS = [
-        { id: 0, name: 'Port',     symbol: 'square', lat: 36.7130, lon: -4.4172 },
-        { id: 1, name: 'Cometee',  symbol: 'boat',   lat: 36.7145, lon: -4.4175 },
-        { id: 2, name: 'Pin',      symbol: 'flag',   lat: 36.7120, lon: -4.4162 },
-        { id: 3, name: 'Windward', symbol: 'circle', lat: 36.7185, lon: -4.4152 },
-        { id: 4, name: 'Gate',     symbol: 'ring',   lat: 36.7105, lon: -4.4148 },
-        { id: 5, name: 'Aux',      symbol: 'cross',  lat: 36.7155, lon: -4.4125 }
-    ];
+    const EARTH_RADIUS_M = navCore?.EARTH_RADIUS_M ?? 6371000;
+    const METERS_PER_NM = navCore?.METERS_PER_NM ?? 1852;
+    const DEG_TO_RAD = navCore?.DEG_TO_RAD ?? (Math.PI / 180);
+    const RAD_TO_DEG = navCore?.RAD_TO_DEG ?? (180 / Math.PI);
+
+    const DEFAULT_WAYPOINTS = typeof navCore?.getDefaultWaypoints === 'function'
+        ? navCore.getDefaultWaypoints()
+        : [
+            { id: 0, name: 'Port',     symbol: 'square', lat: 36.7130, lon: -4.4172 },
+            { id: 1, name: 'Cometee',  symbol: 'boat',   lat: 36.7145, lon: -4.4175 },
+            { id: 2, name: 'Pin',      symbol: 'flag',   lat: 36.7120, lon: -4.4162 },
+            { id: 3, name: 'Windward', symbol: 'circle', lat: 36.7185, lon: -4.4152 },
+            { id: 4, name: 'Gate',     symbol: 'ring',   lat: 36.7105, lon: -4.4148 },
+            { id: 5, name: 'Aux',      symbol: 'cross',  lat: 36.7155, lon: -4.4125 }
+        ];
 
     const state = {
         selectedId: 2,
         boat: {
-            lat: 36.7142,
-            lon: -4.4158,
-            heading: 68,
-            sog: 6.4
+            lat: null,
+            lon: null,
+            heading: null,
+            sog: null
         },
         liveHeading: 214,
         waypoints: [],
@@ -59,22 +63,34 @@
     };
 
     function isFiniteNum(v) {
+        if (typeof navCore?.isFiniteNum === 'function') {
+            return navCore.isFiniteNum(v);
+        }
         return typeof v === 'number' && Number.isFinite(v);
     }
 
     function normalizeAngle(deg) {
+        if (typeof navCore?.normalizeDeg === 'function') {
+            return navCore.normalizeDeg(deg, 0);
+        }
         if (!isFiniteNum(deg)) return 0;
         return ((deg % 360) + 360) % 360;
     }
 
     function formatAngle3(deg) {
         if (!isFiniteNum(deg)) return '—';
+        if (typeof navCore?.formatDeg3 === 'function') {
+            return navCore.formatDeg3(deg, '—');
+        }
         return `${String(Math.round(normalizeAngle(deg))).padStart(3, '0')}°`;
     }
 
     // Formatea coordenada en grados, minutos y décimas de minuto (DD°MM.m' N/S/E/W)
     function formatDmm(val, isLat) {
         if (!isFiniteNum(val)) return '—';
+        if (typeof navCore?.formatCoordDmm === 'function') {
+            return navCore.formatCoordDmm(val, isLat, '—');
+        }
         const hemi = isLat ? (val >= 0 ? 'N' : 'S') : (val >= 0 ? 'E' : 'W');
         const absVal = Math.abs(val);
         let deg = Math.floor(absVal);
@@ -95,23 +111,27 @@
 
     function formatLatLonDmm(lat, lon) {
         if (!isFiniteNum(lat) || !isFiniteNum(lon)) return '—, —';
+        if (typeof navCore?.formatLatLonDmm === 'function') {
+            return navCore.formatLatLonDmm(lat, lon, '—, —');
+        }
         return `${formatDmm(lat, true)}, ${formatDmm(lon, false)}`;
     }
 
     // Admite tanto DD°MM.m' N/S/E/W como números decimales (p. ej. -4.4158)
     function parseCoordinateInput(raw, isLat) {
+        if (typeof navCore?.parseCoordinateInput === 'function') {
+            return navCore.parseCoordinateInput(raw, isLat);
+        }
         if (typeof raw !== 'string') return null;
         const trimmed = raw.trim().toUpperCase();
         if (!trimmed) return null;
 
-        // Formato decimal directo
         const plainNum = Number(trimmed.replace(',', '.'));
         if (Number.isFinite(plainNum)) {
             const limit = isLat ? 90 : 180;
             return Math.abs(plainNum) <= limit ? plainNum : null;
         }
 
-        // Formato grados y minutos: ej. 36°42.7'N o 004 25.0 W
         const hemiMatch = trimmed.match(/[NSEW]$/);
         const hemi = hemiMatch ? hemiMatch[0] : null;
         const body = hemi ? trimmed.slice(0, -1).trim() : trimmed;
@@ -136,6 +156,9 @@
     }
 
     function toMeters(value, unit) {
+        if (typeof navCore?.toMeters === 'function') {
+            return navCore.toMeters(value, unit);
+        }
         if (!isFiniteNum(value) || value <= 0) return null;
         switch (unit) {
             case 'km':
@@ -150,6 +173,11 @@
 
     // Distancia (Haversine) y marcación verdadera desde punto 1 a punto 2
     function computeBearingAndDistance(lat1, lon1, lat2, lon2) {
+        if (typeof navCore?.computeBearingAndDistance === 'function') {
+            const res = navCore.computeBearingAndDistance(lat1, lon1, lat2, lon2);
+            if (!res || !isFiniteNum(res.bearingDeg)) return null;
+            return res;
+        }
         if (!isFiniteNum(lat1) || !isFiniteNum(lon1) || !isFiniteNum(lat2) || !isFiniteNum(lon2)) {
             return null;
         }
@@ -178,6 +206,9 @@
 
     // Punto destino dado un origen, marcación verdadera (grados) y distancia (metros)
     function destinationPoint(lat, lon, bearingDeg, distanceM) {
+        if (typeof navCore?.destinationPoint === 'function') {
+            return navCore.destinationPoint(lat, lon, bearingDeg, distanceM);
+        }
         const delta = distanceM / EARTH_RADIUS_M;
         const theta = normalizeAngle(bearingDeg) * DEG_TO_RAD;
         const phi1 = lat * DEG_TO_RAD;
@@ -221,7 +252,6 @@
         const rad1 = normalizeAngle(obs1.angle) * DEG_TO_RAD;
         const rad2 = normalizeAngle(obs2.angle) * DEG_TO_RAD;
 
-        // Dirección unitaria en plano local (x = Este, y = Norte)
         const d1x = Math.sin(rad1);
         const d1y = Math.cos(rad1);
         const d2x = Math.sin(rad2);
@@ -229,7 +259,7 @@
 
         const det = d1x * (-d2y) - d1y * (-d2x);
         if (Math.abs(det) < 1e-4) {
-            return null; // Ángulos casi paralelos o colineales
+            return null;
         }
 
         const rx = p2x - p1x;
@@ -243,6 +273,61 @@
         const lon = (ix / (EARTH_RADIUS_M * cosLat)) * RAD_TO_DEG;
 
         return { lat, lon };
+    }
+
+    function syncWaypointsToCore() {
+        if (!navCore?.state) return;
+        navCore.state.wayp = {
+            ...(navCore.state.wayp || {}),
+            selectedId: state.selectedId,
+            orientation: {
+                heading: state.liveHeading,
+                available: true
+            },
+            waypoints: state.waypoints.map((wp) => ({ ...wp })),
+            triangleSeed: {
+                obs1: {
+                    lat: state.tri.obs1.lat,
+                    lon: state.tri.obs1.lon,
+                    angle: state.tri.obs1.angle
+                },
+                obs2: {
+                    lat: state.tri.obs2.lat,
+                    lon: state.tri.obs2.lon,
+                    angle: state.tri.obs2.angle
+                }
+            }
+        };
+        if (typeof navCore.emit === 'function') {
+            navCore.emit('waypointsUpdate', {
+                selectedId: state.selectedId,
+                waypoints: state.waypoints.map((wp) => ({ ...wp }))
+            });
+        }
+    }
+
+    function applyBoatTelemetry(data = {}) {
+        if (isFiniteNum(data.lat)) state.boat.lat = data.lat;
+        if (isFiniteNum(data.lon)) state.boat.lon = data.lon;
+        if (isFiniteNum(data.sog)) state.boat.sog = data.sog;
+        else if (isFiniteNum(data.speed)) state.boat.sog = data.speed;
+
+        if (isFiniteNum(data.cog)) state.boat.heading = normalizeAngle(data.cog);
+        else if (isFiniteNum(data.course)) state.boat.heading = normalizeAngle(data.course);
+        else if (isFiniteNum(data.heading)) state.boat.heading = normalizeAngle(data.heading);
+
+        if (navCore?.state) {
+            navCore.state.esp32 = {
+                ...(navCore.state.esp32 || {}),
+                lat: state.boat.lat,
+                lon: state.boat.lon,
+                cog: state.boat.heading,
+                sog: state.boat.sog,
+                heading: state.boat.heading
+            };
+        }
+
+        render();
     }
 
     function getSelectedWaypoint() {
@@ -269,6 +354,7 @@
         wp.lat = lat;
         wp.lon = lon;
         syncInputsFromSelectedWaypoint();
+        syncWaypointsToCore();
         setStatus(`${wp.id}: ${wp.name} actualizado (${sourceLabel}): ${formatLatLonDmm(lat, lon)}`);
         render();
     }
@@ -295,16 +381,15 @@
         const obs = slot === 1 ? state.tri.obs1 : state.tri.obs2;
 
         if (state.tri.activeSlot === slot) {
-            // Estaba desbloqueado apuntando: ahora se pulsa Lock y fija observación
             obs.lat = state.boat.lat;
             obs.lon = state.boat.lon;
             obs.angle = normalizeAngle(state.liveHeading);
             obs.locked = true;
             state.tri.activeSlot = null;
             state.tri.computed = triangulatePoints(state.tri.obs1, state.tri.obs2);
+            syncWaypointsToCore();
             setStatus(`Obs ${slot} fijada en ${formatAngle3(obs.angle)}`);
         } else {
-            // Se pulsa Unlock para orientar el teléfono y capturar este ángulo
             state.tri.activeSlot = slot;
             obs.locked = false;
             state.tri.computed = null;
@@ -372,20 +457,50 @@
         }
     }
 
-    function loadTestDataIfPresent() {
-        if (window.testWaypBoat) {
-            state.boat = { ...state.boat, ...window.testWaypBoat };
-        }
-        if (window.testWaypOrientation && isFiniteNum(window.testWaypOrientation.heading)) {
+    function loadInitialState() {
+        const coreState = navCore?.state || {};
+        const waypState = coreState.wayp || {};
+        const esp32State = coreState.esp32 || {};
+        const gpsState = coreState.gps || {};
+
+        // Posición y datos del barco desde ESP32/GPS o test de apoyo
+        const initLat = isFiniteNum(esp32State.lat) ? esp32State.lat
+            : (isFiniteNum(gpsState.lat) ? gpsState.lat
+            : (isFiniteNum(window.testWaypBoat?.lat) ? window.testWaypBoat.lat : null));
+        const initLon = isFiniteNum(esp32State.lon) ? esp32State.lon
+            : (isFiniteNum(gpsState.lon) ? gpsState.lon
+            : (isFiniteNum(window.testWaypBoat?.lon) ? window.testWaypBoat.lon : null));
+        const initHeading = isFiniteNum(esp32State.cog) ? esp32State.cog
+            : (isFiniteNum(gpsState.cog) ? gpsState.cog
+            : (isFiniteNum(window.testWaypBoat?.heading) ? window.testWaypBoat.heading : null));
+        const initSog = isFiniteNum(esp32State.sog) ? esp32State.sog
+            : (isFiniteNum(gpsState.sog) ? gpsState.sog
+            : (isFiniteNum(window.testWaypBoat?.sog) ? window.testWaypBoat.sog : null));
+
+        state.boat = {
+            lat: initLat,
+            lon: initLon,
+            heading: isFiniteNum(initHeading) ? normalizeAngle(initHeading) : null,
+            sog: initSog
+        };
+
+        if (isFiniteNum(waypState.orientation?.heading)) {
+            state.liveHeading = normalizeAngle(waypState.orientation.heading);
+        } else if (window.testWaypOrientation && isFiniteNum(window.testWaypOrientation.heading)) {
             state.liveHeading = normalizeAngle(window.testWaypOrientation.heading);
         }
-        if (Array.isArray(window.testWaypoints) && window.testWaypoints.length > 0) {
+
+        if (Array.isArray(waypState.waypoints) && waypState.waypoints.length > 0) {
+            state.waypoints = waypState.waypoints.map((w) => ({ ...w }));
+        } else if (Array.isArray(window.testWaypoints) && window.testWaypoints.length > 0) {
             state.waypoints = window.testWaypoints.map((w) => ({ ...w }));
         } else {
             state.waypoints = DEFAULT_WAYPOINTS.map((w) => ({ ...w }));
         }
-        if (window.testWaypTriangleSeed) {
-            const { obs1, obs2 } = window.testWaypTriangleSeed;
+
+        const triSeed = waypState.triangleSeed || window.testWaypTriangleSeed;
+        if (triSeed) {
+            const { obs1, obs2 } = triSeed;
             if (obs1 && isFiniteNum(obs1.lat) && isFiniteNum(obs1.lon) && isFiniteNum(obs1.angle)) {
                 state.tri.obs1 = { ...obs1, angle: normalizeAngle(obs1.angle), locked: true };
             }
@@ -393,13 +508,20 @@
                 state.tri.obs2 = { ...obs2, angle: normalizeAngle(obs2.angle), locked: true };
             }
         }
+
+        syncWaypointsToCore();
     }
 
     function bindEvents() {
+        if (navCore && typeof navCore.on === 'function') {
+            navCore.on('telemetry', applyBoatTelemetry);
+        }
+
         for (const btn of els.numButtons) {
             btn.addEventListener('click', () => {
                 state.selectedId = Number(btn.dataset.wpId);
                 syncInputsFromSelectedWaypoint();
+                syncWaypointsToCore();
                 setStatus('');
                 render();
             });
@@ -464,11 +586,11 @@
             });
         }
 
-        // Lectura de orientación del dispositivo cuando esté disponible en el navegador/móvil
         if (typeof window.addEventListener === 'function') {
             window.addEventListener('deviceorientationabsolute', (e) => {
                 if (typeof e.alpha === 'number' && Number.isFinite(e.alpha)) {
                     state.liveHeading = normalizeAngle(360 - e.alpha);
+                    syncWaypointsToCore();
                     if (state.tri.activeSlot !== null) render();
                     if (els.liveDir) els.liveDir.textContent = formatAngle3(state.liveHeading);
                 }
@@ -478,17 +600,19 @@
                 if (typeof e.webkitCompassHeading === 'number' && Number.isFinite(e.webkitCompassHeading)) {
                     state.liveHeading = normalizeAngle(e.webkitCompassHeading);
                     if (els.liveDir) els.liveDir.textContent = formatAngle3(state.liveHeading);
+                    syncWaypointsToCore();
                     if (state.tri.activeSlot !== null) render();
                 } else if (e.absolute && typeof e.alpha === 'number' && Number.isFinite(e.alpha)) {
                     state.liveHeading = normalizeAngle(360 - e.alpha);
                     if (els.liveDir) els.liveDir.textContent = formatAngle3(state.liveHeading);
+                    syncWaypointsToCore();
                     if (state.tri.activeSlot !== null) render();
                 }
             }, true);
         }
     }
 
-    loadTestDataIfPresent();
+    loadInitialState();
     syncInputsFromSelectedWaypoint();
     bindEvents();
     render();

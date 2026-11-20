@@ -18,10 +18,21 @@
         { id: 5, name: 'Aux',      symbol: 'cross',  lat: 0, lon: 0 }
     ];
 
+    function getDefaultWaypoints() {
+        return DEFAULT_WAYPOINTS.map((wp) => ({ ...wp }));
+    }
+
     const state = {
         lastGlobalTxId: 0,
         lastEspAckTxId: 0,
         wsConnected: false,
+        esp32: {
+            lat: null,
+            lon: null,
+            sog: null,
+            cog: null,
+            heading: null
+        },
         gps: {
             lat: null,
             lon: null
@@ -29,6 +40,18 @@
         wind: {
             dir: null,
             spd: null
+        },
+        wayp: {
+            selectedId: 2,
+            orientation: {
+                heading: null,
+                available: false
+            },
+            waypoints: getDefaultWaypoints(),
+            triangleSeed: {
+                obs1: null,
+                obs2: null
+            }
         }
     };
 
@@ -36,6 +59,7 @@
         wsStatus: [],
         telemetry: [],
         windUpdate: [],
+        waypointsUpdate: [],
         ackUpdate: []
     };
 
@@ -187,6 +211,8 @@
             const wDir = view.getInt32(view.byteLength - 8, true);
             const wSpd = view.getInt32(view.byteLength - 4, true);
 
+            state.esp32.lat = lat;
+            state.esp32.lon = lon;
             state.gps.lat = lat;
             state.gps.lon = lon;
             state.wind.dir = wDir;
@@ -218,7 +244,7 @@
     }
 
     function connectWebSocket(url) {
-        const targetUrl = url || (window.location.hostname ? `ws://${window.location.hostname}:81/` : null);
+        const targetUrl = url || 'ws://192.168.4.1:81/';
         if (!targetUrl) {
             state.wsConnected = false;
             emit('wsStatus', { connected: false, text: 'WS: Local file' });
@@ -500,10 +526,6 @@
             lat: phi2 * RAD_TO_DEG,
             lon: lonDeg
         };
-    }
-
-    function getDefaultWaypoints() {
-        return DEFAULT_WAYPOINTS.map((wp) => ({ ...wp }));
     }
 
     window.navCore = {
