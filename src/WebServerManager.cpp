@@ -2,7 +2,7 @@
 
 static WebSocketsServer* globalWsPtr = nullptr;
 
-WebServerManager::WebServerManager() 
+WebServerManager::WebServerManager()
     : server(80), webSocket(81), txPower(78) {
     globalWsPtr = &webSocket;
     memset(ssid, 0, sizeof(ssid));
@@ -22,7 +22,7 @@ bool WebServerManager::begin() {
     }
 
     WiFi.mode(WIFI_AP);
-    
+
     if (localIp != IPAddress(0, 0, 0, 0)) {
         WiFi.softAPConfig(localIp, gateway, subnet);
     }
@@ -37,7 +37,7 @@ bool WebServerManager::begin() {
     server.begin();
     webSocket.begin();
     webSocket.onEvent(webSocketEvent);
-    
+
     Serial.println("[WebServer] Servidor HTTP y WebSockets listos.");
     return true;
 }
@@ -164,6 +164,10 @@ void WebServerManager::webSocketEvent(uint8_t num, WStype_t type, uint8_t * payl
             Serial.printf("[%u] Cliente conectado desde %s\n", num, ip.toString().c_str());
             break;
         }
+        case WStype_BIN:
+            // Aquí llegarán las tramas binarias (ej. MsgUiInput o MsgWaypoints) desde el cliente
+            Serial.printf("[%u] Trama binaria recibida (%u bytes)\n", num, (unsigned)length);
+            break;
         default:
             break;
     }
@@ -172,5 +176,11 @@ void WebServerManager::webSocketEvent(uint8_t num, WStype_t type, uint8_t * payl
 void WebServerManager::broadcast(const char* payload) {
     if (payload != nullptr) {
         webSocket.broadcastTXT(payload);
+    }
+}
+
+void WebServerManager::broadcastBinary(const uint8_t* data, size_t length) {
+    if (data != nullptr && length > 0) {
+        webSocket.broadcastBIN(const_cast<uint8_t*>(data), length);
     }
 }

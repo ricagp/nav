@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Arduino.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <WiFi.h>
 #include <WebServer.h>
 #include <WebSocketsServer.h>
@@ -11,7 +13,7 @@ class WebServerManager : public IUpdatable {
 private:
     WebServer server;
     WebSocketsServer webSocket;
-    
+
     char ssid[33];
     char password[64];
     int txPower;
@@ -27,9 +29,10 @@ private:
 public:
     WebServerManager();
 
-    bool begin() override; // Cambiado a bool para coincidir con IUpdatable
+    bool begin() override;
     void update() override;
     void stop();
 
     void broadcast(const char* payload);
+    void broadcastBinary(const uint8_t* data, size_t length);
 };

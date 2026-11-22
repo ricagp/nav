@@ -413,6 +413,9 @@
         let currentPhoneHeading = 0;
         let lockedBearing = null;
 
+        const MSG_TELEMETRY_BYTES = 64;
+        const MSG_TYPE_TELEMETRY = 0;
+
         const dropdown = document.getElementById('dropdown-menu');
         const statusText = document.getElementById('stat-text');
         const led = document.getElementById('led');
@@ -426,14 +429,12 @@
             dropdown.classList.toggle('open');
         }
 
-        // Cerrar menú al hacer clic fuera
         document.addEventListener('click', (event) => {
             if (!dropdown.contains(event.target)) {
                 dropdown.classList.remove('open');
             }
         });
 
-        // Cambiar de pantalla activa
         function switchScreen(screenId, titleText, btnElement) {
             document.querySelectorAll('.screen-view').forEach(el => el.classList.remove('active'));
             document.getElementById('screen-' + screenId).classList.add('active');
@@ -446,7 +447,6 @@
             dropdown.classList.remove('open');
         }
 
-        // Cambiar tema (Day / Night / Dark) con persistencia
         function setTheme(mode) {
             document.body.className = mode + '-mode';
             document.querySelectorAll('.theme-btn').forEach(btn => btn.classList.remove('selected'));
@@ -455,15 +455,88 @@
             dropdown.classList.remove('open');
         }
 
-        // Cargar tema guardado si existe
         const savedTheme = localStorage.getItem('isha_theme');
         if (savedTheme) {
             setTheme(savedTheme);
         }
 
+        // Decodifica MsgTelemetry (16 campos de 32 bits = 64 bytes, little-endian)
+        function parseTelemetryBinary(buffer) {
+            if (!(buffer instanceof ArrayBuffer) || buffer.byteLength !== MSG_TELEMETRY_BYTES) {
+                return null;
+            }
+            const view = new DataView(buffer);
+            const msgId = view.getUint32(0, true);
+            const msgType = msgId & 0xFFFF;
+            if (msgType !== MSG_TYPE_TELEMETRY) {
+                return null;
+            }
+
+            return {
+                msgType,
+                txId: (msgId >>> 16) & 0xFFFF,
+                unixTime: view.getUint32(4, true),
+                secsToStart: view.getInt32(8, true),
+                lat: view.getInt32(12, true) / 10000000,
+                lon: view.getInt32(16, true) / 10000000,
+                spd: view.getInt32(20, true) / 10,
+                cog: view.getInt32(24, true) / 10,
+                navFlagsVar: view.getUint32(28, true),
+                heading: view.getInt32(32, true) / 10,
+                roll: view.getInt32(36, true) / 10,
+                pitch: view.getInt32(40, true) / 10,
+                gyroX: view.getInt32(44, true),
+                gyroY: view.getInt32(48, true),
+                gyroZ: view.getInt32(52, true),
+                windDir: view.getInt32(56, true),
+                windSpd: view.getInt32(60, true)
+            };
+        }
+
+        function applyTelemetry(data) {
+            if (!data) return;
+
+            document.getElementById('spd').innerHTML = data.spd.toFixed(1) + " <span class='unit'>kn</span>";
+            document.getElementById('vmg').innerHTML = (0.0).toFixed(1) + " <span class='unit'>kn</span>";
+
+            currentCog = data.cog;
+            cogEl.innerHTML = currentCog.toFixed(1) + "° <span class='unit'>Abs</span>";
+            if (lockedBearing !== null) {
+                updateBearingDisplay();
+            }
+
+            const ns = data.lat >= 0 ? 'N' : 'S';
+            const ew = data.lon >= 0 ? 'E' : 'W';
+            document.getElementById('lat').innerText = Math.abs(data.lat).toFixed(4) + "° " + ns;
+            document.getElementById('lon').innerText = Math.abs(data.lon).toFixed(4) + "° " + ew;
+
+            const rollVal = data.roll;
+            const rollCard = document.getElementById('card-roll');
+            const rollLabel = document.getElementById('roll-label');
+            const rollEl = document.getElementById('roll');
+
+            rollCard.classList.remove('heel-stbd', 'heel-port');
+
+            if (rollVal < 0) {
+                rollCard.classList.add('heel-stbd');
+                rollLabel.innerText = "Roll (Heel - Stbd)";
+                rollEl.innerHTML = rollVal.toFixed(1) + "°";
+            } else if (rollVal > 0) {
+                rollCard.classList.add('heel-port');
+                rollLabel.innerText = "Roll (Heel - Port)";
+                rollEl.innerHTML = rollVal.toFixed(1) + "°";
+            } else {
+                rollLabel.innerText = "Roll (Heel)";
+                rollEl.innerHTML = "0.0°";
+            }
+
+            document.getElementById('pitch').innerHTML = data.pitch.toFixed(1) + "°";
+        }
+
         // --- WEBSOCKETS CON EL ESP32 ---
         function connect() {
             ws = new WebSocket('ws://' + window.location.hostname + ':81/');
+            ws.binaryType = 'arraybuffer';
 
             ws.onopen = () => {
                 statusText.innerText = "Online";
@@ -477,52 +550,27 @@
             };
 
             ws.onmessage = (event) => {
-                try {
-                    const data = JSON.parse(event.data);
-                    if (data.spd !== undefined) document.getElementById('spd').innerHTML = data.spd.toFixed(1) + " <span class='unit'>kn</span>";
-                    if (data.vmg !== undefined) document.getElementById('vmg').innerHTML = data.vmg.toFixed(1) + " <span class='unit'>kn</span>";
-                    
-                    if (data.cog !== undefined) {
-                        currentCog = data.cog;
-                        cogEl.innerHTML = currentCog.toFixed(1) + "° <span class='unit'>Abs</span>";
-                        if (lockedBearing !== null) {
-                            updateBearingDisplay();
-                        }
+                if (event.data instanceof ArrayBuffer) {
+                    const telemetry = parseTelemetryBinary(event.data);
+                    if (telemetry) {
+                        applyTelemetry(telemetry);
+                    } else {
+                        console.warn("Binary frame ignored (size or msgType):", event.data.byteLength);
                     }
-                    
-                    if (data.lat !== undefined) document.getElementById('lat').innerText = data.lat.toFixed(4) + "° N";
-                    if (data.lon !== undefined) document.getElementById('lon').innerText = data.lon.toFixed(4) + "° W";
-                    
-                    // Roll con clases dinámicas para cambiar fondo y texto de la tarjeta entera
-                    if (data.roll !== undefined) {
-                        let rollVal = data.roll;
-                        let rollCard = document.getElementById('card-roll');
-                        let rollLabel = document.getElementById('roll-label');
-                        let rollEl = document.getElementById('roll');
-
-                        rollCard.classList.remove('heel-stbd', 'heel-port');
-
-                        if (rollVal < 0) {
-                            // Estribor -> Verde
-                            rollCard.classList.add('heel-stbd');
-                            rollLabel.innerText = "Roll (Heel - Stbd)";
-                            rollEl.innerHTML = rollVal.toFixed(1) + "°";
-                        } else if (rollVal > 0) {
-                            // Babor -> Rojo
-                            rollCard.classList.add('heel-port');
-                            rollLabel.innerText = "Roll (Heel - Port)";
-                            rollEl.innerHTML = rollVal.toFixed(1) + "°";
-                        } else {
-                            rollLabel.innerText = "Roll (Heel)";
-                            rollEl.innerHTML = "0.0°";
-                        }
+                } else {
+                    try {
+                        const data = JSON.parse(event.data);
+                        applyTelemetry({
+                            spd: data.spd ?? 0,
+                            cog: data.cog ?? 0,
+                            lat: data.lat ?? 0,
+                            lon: data.lon ?? 0,
+                            roll: data.roll ?? 0,
+                            pitch: data.pitch ?? 0
+                        });
+                    } catch (e) {
+                        console.error("WS message error:", e);
                     }
-
-                    if (data.pitch !== undefined) {
-                        document.getElementById('pitch').innerHTML = data.pitch.toFixed(1) + "°";
-                    }
-                } catch (e) {
-                    console.error("JSON error:", e);
                 }
             };
         }
@@ -532,13 +580,11 @@
         // --- SENSOR DE ORIENTACIÓN DEL MÓVIL (COMPÁS MAGNÉTICO ABSOLUTO) ---
         function handleOrientation(event) {
             let heading = null;
-            const OFFSET = 0; // Ajustar grados de desfase si la postura de la mano lo requiere
+            const OFFSET = 0;
 
             if (event.webkitCompassHeading !== undefined) {
-                // iOS
                 heading = event.webkitCompassHeading;
             } else if (event.alpha !== null) {
-                // Android (alpha antihorario -> invertir a horario)
                 heading = 360 - event.alpha;
             }
 
@@ -565,18 +611,14 @@
         // --- FUNCIÓN PARA FIJAR / DESFIJAR LA MARCACIÓN Y GUARDAR FOTO ---
         function toggleLockBearing() {
             if (lockedBearing === null) {
-                // 1. Fijar marcación actual
                 lockedBearing = currentPhoneHeading;
                 updateBearingDisplay();
 
                 btnLock.innerText = "Unlock Bearing";
                 btnLock.classList.add('locked');
 
-                // 2. Activar la cámara nativa para guardar la foto con sus metadatos
                 document.getElementById('camera-input').click();
-
             } else {
-                // Desfijar
                 lockedBearing = null;
                 fixedBrgEl.innerHTML = "---° <span class='unit'>(---°)</span>";
 
@@ -585,7 +627,6 @@
             }
         }
 
-        // --- GESTIÓN DE LA FOTO CAPTURADA ---
         function handlePhotoCaptured(input) {
             if (input.files && input.files[0]) {
                 const file = input.files[0];
@@ -594,7 +635,6 @@
         }
 
         function updateBearingDisplay() {
-            // Normalizar diferencia al camino más corto (-180° a +180°)
             let delta = Math.round(currentCog - lockedBearing);
             while (delta > 180) delta -= 360;
             while (delta < -180) delta += 360;
