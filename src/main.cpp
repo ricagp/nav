@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <math.h>
 #include "SensorTypes.h"
 #include "MicroSdManager.h"
 #include "Lsm303Manager.h"
@@ -6,11 +7,15 @@
 #include "Ssd1306Manager.h"
 #include "WebServerManager.h"
 
-// --- Constante de refresco simbólica (configurable desde platformio.ini con build_flags) ---
+// --- Constantes de configuración (editables desde platformio.ini) ---
 #ifndef DISPLAY_INTERVAL_MS
 #define DISPLAY_INTERVAL_MS 250
 #endif
 const unsigned long REFRESH_INTERVAL_MS = DISPLAY_INTERVAL_MS;
+
+#ifndef DEBUG_GPS
+#define DEBUG_GPS 0
+#endif
 
 // --- Instancias de los gestores del sistema ---
 MicroSdManager sd(5);              // Pin CS de la Tarjeta SD
@@ -22,8 +27,10 @@ WebServerManager webServerManager; // Gestor de red Wi-Fi, LittleFS y WebSockets
 // --- Estructuras de datos para telemetría ---
 GpsRmcPacket gpsPacket;
 
-// --- Control de tiempos ---
+// --- Control de tiempos y estado de registro ---
 unsigned long lastDisplayMillis = 0;
+uint32_t recordedPackets = 0;
+uint32_t recordedMinutes = 0;
 
 void setup() {
     // 1. Puerto serie para depuración por consola
@@ -54,10 +61,9 @@ void setup() {
         Serial.println("[ERROR] No se pudo detectar el sensor LSM303.");
     } else {
         Serial.println("[IMU] Sensor LSM303 inicializado y calibrado correctamente.");
-        
+
         // Guardamos el paquete de calibración estática al principio del fichero binario (si la SD está activa)
         sd.writePacket(lsm303Manager.getCalibrationInt());
-        sd.flush();
     }
 
     // 5. Inicializar el servidor web, LittleFS y red Wi-Fi (lee config.ini)
@@ -93,13 +99,18 @@ void loop() {
     // C. LECTURA Y REGISTRO CONDICIONAL POR CADA FIX VÁLIDO DEL GPS
     // =========================================================================
     if (gpsManager.update(gpsPacket)) {
-        // Guardar datos en la tarjeta SD
-        sd.writePacket(gpsPacket);
-        sd.writePacket(lsm303Manager.getRawData());
-        sd.flush();
+        size_t gpsWritten = sd.writePacket(gpsPacket);
+        size_t imuWritten = sd.writePacket(lsm303Manager.getRawData());
 
-        Serial.printf("[LOG] GPS Trama recibida | Hora: %u | Estado: %c\n", 
-                    gpsPacket.gpsTime, gpsPacket.valid ? 'A' : 'V');
+        if (gpsWritten == sizeof(gpsPacket) && imuWritten == sizeof(lsm303Manager.getRawData())) {
+            recordedPackets++;
+            recordedMinutes += 1;
+        }
+
+#if DEBUG_GPS
+        Serial.printf("[LOG] GPS Trama recibida | Hora: %u | Estado: %c\n",
+                      gpsPacket.gpsTime, gpsPacket.valid ? 'A' : 'V');
+#endif
     }
 
     // =========================================================================
@@ -125,14 +136,27 @@ void loop() {
         );
         webServerManager.broadcast(jsonBuffer);
 
-        // 3. Actualizar la pantalla OLED de forma sincronizada (mantiene tu lógica actual)
+        // 3. Actualizar la pantalla OLED de forma sincronizada
         char buf[22];
+        uint32_t blockCount = recordedMinutes / 60;
+        unsigned currentFileNum = (sd.fileIndex > 0) ? (unsigned)sd.fileIndex : 0U;
+
         if (gpsPacket.valid == 1) {
             float latDeg = (float)gpsPacket.lat / 10000000.0f;
             float lonDeg = (float)gpsPacket.lon / 10000000.0f;
-            snprintf(buf, sizeof(buf), "Lat:%.3f Lon:%.3f", latDeg, lonDeg);
+
+            char ns = (latDeg >= 0.0f) ? 'N' : 'S';
+            char ew = (lonDeg >= 0.0f) ? 'E' : 'W';
+
+            float latMin = fabsf(latDeg - (float)(int)latDeg) * 60.0f;
+            float lonMin = fabsf(lonDeg - (float)(int)lonDeg) * 60.0f;
+
+            snprintf(buf, sizeof(buf), "%02u#%02u %.1f%c %.1f%c",
+                     currentFileNum, (unsigned)blockCount,
+                     latMin, ns, lonMin, ew);
         } else {
-            snprintf(buf, sizeof(buf), "GPS: Buscando Fix...");
+            snprintf(buf, sizeof(buf), "%02u#%02u NOFIX",
+                     currentFileNum, (unsigned)blockCount);
         }
         oled.setLine(0, buf);
 

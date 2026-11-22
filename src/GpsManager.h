@@ -31,39 +31,43 @@ public:
 
     // Método que debe llamarse de forma continua en el loop() principal
     bool update(GpsRmcPacket &packet) {
-        while (Serial2.available() > 0) {
-            char c = Serial2.read();
+    while (Serial2.available() > 0) {
+        char c = Serial2.read();
 
-            if (c == '\n' || c == '\r') {
-                if (_nmeaIndex > 0) {
-                    _nmeaBuffer[_nmeaIndex] = '\0';
-                    
-                    // --- DEPURACIÓN: Imprime absolutamente todo lo que llega del GPS ---
-                    Serial.printf("[GPS RAW] %s\n", _nmeaBuffer);
+        if (c == '\n' || c == '\r') {
+            if (_nmeaIndex > 0) {
+                _nmeaBuffer[_nmeaIndex] = '\0';
 
-                    bool success = false;
-                    if (strncmp(_nmeaBuffer, "$GPRMC", 6) == 0 || strncmp(_nmeaBuffer, "$GNRMC", 6) == 0) {
-                        success = parseRMC(_nmeaBuffer, packet);
-                        if (success) {
-                            Serial.println("[GPS] -> ¡Trama RMC procesada con FIX VÁLIDO (A)! Coordenadas y fecha capturadas.");
-                        } else {
-                            Serial.println("[GPS] -> Trama RMC recibida pero sin cobertura (Estado 'V' - Void).");
-                        }
-                    }
+#if DEBUG_GPS
+                // --- DEPURACIÓN: Imprime absolutamente todo lo que llega del GPS ---
+                Serial.printf("[GPS RAW] %s\n", _nmeaBuffer);
+#endif
 
-                    _nmeaIndex = 0; // Reiniciamos el buffer para la siguiente trama
+                bool success = false;
+                if (strncmp(_nmeaBuffer, "$GPRMC", 6) == 0 || strncmp(_nmeaBuffer, "$GNRMC", 6) == 0) {
+                    success = parseRMC(_nmeaBuffer, packet);
+#if DEBUG_GPS
                     if (success) {
-                        return true; // Paquete GPS listo para guardar en la SD
+                        Serial.println("[GPS] -> ¡Trama RMC procesada con FIX VÁLIDO (A)! Coordenadas y fecha capturadas.");
+                    } else {
+                        Serial.println("[GPS] -> Trama RMC recibida pero sin cobertura (Estado 'V' - Void).");
                     }
+#endif
                 }
-            } else if (_nmeaIndex < MAX_NMEA_LINE - 1) {
-                if (c >= 32) { // Ignorar caracteres de control invisibles
-                    _nmeaBuffer[_nmeaIndex++] = c;
+
+                _nmeaIndex = 0; // Reiniciamos el buffer para la siguiente trama
+                if (success) {
+                    return true; // Paquete GPS listo para guardar en la SD
                 }
             }
+        } else if (_nmeaIndex < MAX_NMEA_LINE - 1) {
+            if (c >= 32) { // Ignorar caracteres de control invisibles
+                _nmeaBuffer[_nmeaIndex++] = c;
+            }
         }
-        return false;
     }
+    return false;
+}
 
 private:
     static const int MAX_NMEA_LINE = 128;
