@@ -62,70 +62,182 @@
             position: relative;
         }
 
-        /* BARRA SUPERIOR CON TÍTULO DESPLEGABLE */
+        /* BARRA SUPERIOR DE 2 FILAS X 3 ELEMENTOS (TIPO VARIABLE) */
         .top-bar {
             display: flex;
-            justify-content: space-between;
-            align-items: center;
+            flex-direction: column;
+            gap: 6px;
             background: var(--topbar-bg);
-            padding: 12px 16px;
+            padding: 8px;
             border-radius: 12px;
             border: 2px solid var(--border-color);
             position: relative;
             z-index: 50;
         }
 
-        .screen-selector-btn {
-            background: transparent;
-            border: none;
-            color: var(--text-color);
-            font-size: 19px;
-            font-weight: 800;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            cursor: pointer;
-            padding: 4px 8px;
-            border-radius: 8px;
-            text-align: left;
+        .top-row {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
         }
-        .screen-selector-btn:active {
+
+        .nav-btn {
+            background: var(--bg-color);
+            color: var(--text-color);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 8px 6px;
+            min-height: 50px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            cursor: pointer;
+            text-align: center;
+            overflow: hidden;
+            transition: background 0.15s, color 0.15s, border-color 0.15s;
+        }
+        .nav-btn:hover {
             background: var(--menu-hover);
         }
-        .chevron {
-            font-size: 14px;
-            color: #0284c7;
+        .nav-btn.active {
+            background: #0284c7;
+            color: #ffffff;
+            border-color: #0284c7;
         }
 
-        .connection-status { 
-            font-size: 13px; 
-            font-weight: 700; 
-            color: #16a34a; 
-            display: flex; 
-            align-items: center; 
-            gap: 6px; 
+        .nav-btn-text-only {
+            font-size: 14px;
+            font-weight: 800;
+            letter-spacing: 0.3px;
+            line-height: 1.15;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 100%;
+        }
+
+        .nav-btn-val {
+            font-size: 15px;
+            font-weight: 800;
+            line-height: 1.15;
+            white-space: nowrap;
+            max-width: 100%;
+        }
+
+        .nav-btn-unit {
+            font-size: 10px;
+            font-weight: 700;
+            opacity: 0.85;
+        }
+
+        /* TIPOGRAFÍA VARIABLE EN VALORES, GRADOS, UNIDADES Y ESPACIO */
+        .fmt-val,
+        .fmt-deg,
+        .fmt-unit,
+        .fmt-space,
+        .nav-btn-val,
+        .nav-btn-text-only,
+        .value,
+        .unit {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-variant-numeric: tabular-nums;
+        }
+        .fmt-space {
+            display: inline-block;
+            width: 0.22em;
+        }
+        .fmt-val {
+            font-weight: 800;
+        }
+        .fmt-deg {
+            font-weight: 800;
+            opacity: 1;
+        }
+        .fmt-unit {
+            font-weight: 500;
+            font-size: 0.72em;
+            opacity: 0.75;
+        }
+        .card .fmt-unit {
+            color: var(--text-muted);
+            opacity: 1;
+        }
+        .card .fmt-deg {
+            color: var(--text-color);
+            opacity: 1;
+        }
+        .nav-btn.active .fmt-unit,
+        .nav-btn.active .fmt-deg {
+            color: rgba(255, 255, 255, 0.9);
+            opacity: 1;
+        }
+        .card.heel-stbd .fmt-unit,
+        .card.heel-stbd .fmt-deg {
+            color: #14532d !important;
+            opacity: 0.9;
+        }
+        .card.heel-port .fmt-unit,
+        .card.heel-port .fmt-deg {
+            color: #7f1d1d !important;
+            opacity: 0.9;
+        }
+
+        .nav-btn-label {
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+            color: var(--text-muted);
+            line-height: 1;
             white-space: nowrap;
         }
-        .led { width: 10px; height: 10px; background: #16a34a; border-radius: 50%; display: inline-block; }
+        .nav-btn.active .nav-btn-label {
+            color: rgba(255, 255, 255, 0.85);
+        }
 
-        /* MENÚ DESPLEGABLE FLOTANTE */
-        .dropdown-menu {
+        .connection-status-btn { 
+            background: var(--bg-color);
+            color: var(--text-color);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 8px 6px;
+            min-height: 50px;
+            width: 100%;
+            display: flex; 
+            align-items: center; 
+            justify-content: center;
+            cursor: pointer;
+        }
+        .connection-status-btn:active {
+            background: var(--menu-hover);
+        }
+        .led { 
+            width: 14px; 
+            height: 14px; 
+            background: #dc2626; 
+            border-radius: 50%; 
+            display: inline-block; 
+            box-shadow: 0 0 6px rgba(0, 0, 0, 0.25);
+        }
+
+        /* MENÚ FLOTANTE DE TEMA AL PULSAR EL ICONO DE CONEXIÓN */
+        .theme-menu {
             display: none;
             position: absolute;
             top: calc(100% + 8px);
-            left: 0;
-            width: 100%;
-            max-width: 340px;
+            right: 0;
+            width: 240px;
             background: var(--card-bg);
             border: 2px solid var(--border-color);
             border-radius: 14px;
             box-shadow: 0 12px 28px rgba(0,0,0,0.35);
             padding: 12px;
             flex-direction: column;
-            gap: 6px;
+            gap: 8px;
             z-index: 100;
         }
-        .dropdown-menu.open {
+        .theme-menu.open {
             display: flex;
         }
         .menu-header {
@@ -134,34 +246,12 @@
             text-transform: uppercase;
             color: #0284c7;
             letter-spacing: 1px;
-            padding: 4px 10px;
+            padding: 2px 4px;
         }
-        .menu-item {
-            background: transparent;
-            color: var(--text-color);
-            border: none;
-            padding: 14px 14px;
-            text-align: left;
-            font-size: 16px;
-            border-radius: 8px;
-            cursor: pointer;
-            font-weight: 700;
-        }
-        .menu-item:hover {
-            background: var(--menu-hover);
-        }
-        .menu-item.active {
-            background: #0284c7;
-            color: #ffffff;
-        }
-
         .theme-row {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
             gap: 6px;
-            margin-top: 8px;
-            padding-top: 10px;
-            border-top: 2px solid var(--border-color);
         }
         .theme-btn {
             background: var(--bg-color);
@@ -289,26 +379,38 @@
 <body class="day-mode">
 
     <main>
-        <!-- BARRA SUPERIOR CON TÍTULO DESPLEGABLE -->
+        <!-- BARRA SUPERIOR DE 2 FILAS X 3 BOTONES -->
         <div class="top-bar">
-            <button class="screen-selector-btn" onclick="toggleMenu(event)">
-                <span id="current-screen-title">1. Free Navigation</span>
-                <span class="chevron">▼</span>
-            </button>
-
-            <div id="status" class="connection-status">
-                <span id="led" class="led"></span> <span id="stat-text">Connecting...</span>
+            <div class="top-row">
+                <button id="btn-nav-wayp" class="nav-btn" onclick="switchScreen('wayp', this)">
+                    <span id="nav-wayp-name" class="nav-btn-text-only">Port</span>
+                </button>
+                <button id="btn-nav-map" class="nav-btn" onclick="switchScreen('map', this)">
+                    <span class="nav-btn-text-only">Map</span>
+                </button>
+                <button id="status" class="connection-status-btn" onclick="toggleThemeMenu(event)" title="Disconnected — Tap to select theme" aria-label="Connection status and display theme">
+                    <span id="led" class="led"></span>
+                </button>
             </div>
 
-            <!-- MENÚ DESPLEGABLE -->
-            <div id="dropdown-menu" class="dropdown-menu">
-                <div class="menu-header">⛵ ISHA TACTICAL — SCREENS</div>
-                <button class="menu-item active" onclick="switchScreen('nav', '1. Free Navigation', this)">1. Free Navigation</button>
-                <button class="menu-item" onclick="switchScreen('start', '2. Pre-Start Line', this)">2. Pre-Start Line</button>
-                <button class="menu-item" onclick="switchScreen('vmg', '3. VMG & Performance', this)">3. VMG &amp; Performance</button>
-                <button class="menu-item" onclick="switchScreen('marks', '4. Waypoints / Marks', this)">4. Waypoints / Marks</button>
-                <button class="menu-item" onclick="switchScreen('map', '5. Map & Laylines', this)">5. Map &amp; Laylines</button>
+            <div class="top-row">
+                <button id="btn-nav-dash" class="nav-btn active" onclick="switchScreen('dash', this)">
+                    <span id="nav-sog-val" class="nav-btn-val">--.-<span class="fmt-space"></span><span class="fmt-unit">kn</span></span>
+                    <span class="nav-btn-label">SOG</span>
+                </button>
+                <button id="btn-nav-wind" class="nav-btn" onclick="switchScreen('wind', this)">
+                    <span id="nav-cog-val" class="nav-btn-val">---<span class="fmt-deg">º</span></span>
+                    <span class="nav-btn-label">COG</span>
+                </button>
+                <button id="btn-nav-time" class="nav-btn" onclick="switchScreen('time', this)">
+                    <span id="nav-time-val" class="nav-btn-val">--:--</span>
+                    <span class="nav-btn-label">Start</span>
+                </button>
+            </div>
 
+            <!-- MENÚ DESPLEGABLE DE TEMA (DAY / NIGHT / DARK) -->
+            <div id="theme-menu" class="theme-menu">
+                <div class="menu-header">DISPLAY MODE</div>
                 <div class="theme-row">
                     <button id="btn-day" class="theme-btn selected" onclick="setTheme('day')">☀️ Day</button>
                     <button id="btn-night" class="theme-btn" onclick="setTheme('night')">🌙 Night</button>
@@ -317,43 +419,43 @@
             </div>
         </div>
 
-        <!-- PANTALLA 1: FREE NAVIGATION -->
-        <div id="screen-nav" class="screen-view active">
+        <!-- PANTALLA 1: DASHBOARD -->
+        <div id="screen-dash" class="screen-view active">
             <div class="dashboard-grid">
                 <!-- Fila 2: SOG & VMG -->
                 <div class="card">
-                    <div class="label">SOG (Speed)</div>
-                    <div id="spd" class="value">--.-- <span class="unit">kn</span></div>
+                    <div id="sog-raw-label" class="label">--</div>
+                    <div id="spd" class="value">--.-<span class="fmt-space"></span><span class="fmt-unit">kn</span></div>
                 </div>
                 <div class="card">
                     <div class="label">VMG (Effective)</div>
-                    <div id="vmg" class="value" style="color: #0284c7;">--.-- <span class="unit">kn</span></div>
+                    <div id="vmg" class="value" style="color: #0284c7;">--.-<span class="fmt-space"></span><span class="fmt-unit">kn</span></div>
                 </div>
 
                 <!-- Fila 3: Lat & Long -->
                 <div class="card">
                     <div class="label">Latitude</div>
-                    <div id="lat" class="value" style="font-size: 20px;">--° --.---' N</div>
+                    <div id="lat" class="value" style="font-size: 20px;">-<span class="fmt-deg">º</span><span class="fmt-space"></span>--.-<span class="fmt-space"></span><span class="fmt-unit">' N</span></div>
                 </div>
                 <div class="card">
                     <div class="label">Longitude</div>
-                    <div id="lon" class="value" style="font-size: 20px;">---° --.---' W</div>
+                    <div id="lon" class="value" style="font-size: 20px;">-<span class="fmt-deg">º</span><span class="fmt-space"></span>--.-<span class="fmt-space"></span><span class="fmt-unit">' E</span></div>
                 </div>
 
                 <!-- Fila 4: COG & Brg (Locked + Delta) -->
                 <div class="card">
-                    <div class="label">COG (GPS)</div>
-                    <div id="cog" class="value">---° <span class="unit">Abs</span></div>
+                    <div id="cog-raw-label" class="label">--</div>
+                    <div id="cog" class="value">---<span class="fmt-deg">º</span><span class="fmt-space"></span><span class="unit">Abs</span></div>
                 </div>
                 <div class="card">
                     <div class="label">Brg (Locked / Delta)</div>
-                    <div id="fixed-brg" class="value" style="font-size: 24px;">---° <span class="unit">(---°)</span></div>
+                    <div id="fixed-brg" class="value" style="font-size: 24px;">---<span class="fmt-deg">º</span><span class="fmt-space"></span><span class="unit">(---<span class="fmt-deg">º</span>)</span></div>
                 </div>
 
                 <!-- Fila 5: Compass & Lock Button -->
                 <div class="card">
                     <div class="label">Compass (Alidade)</div>
-                    <div id="phone-compass" class="value">---° <span class="unit">MAG</span></div>
+                    <div id="phone-compass" class="value">---<span class="fmt-deg">º</span><span class="fmt-space"></span><span class="unit">MAG</span></div>
                 </div>
                 <div class="card" style="padding: 10px;">
                     <button id="btn-lock" class="btn-lock" onclick="toggleLockBearing()">Lock Bearing</button>
@@ -362,35 +464,35 @@
                 <!-- Fila 6: Roll & Pitch -->
                 <div id="card-roll" class="card">
                     <div id="roll-label" class="label">Roll (Heel)</div>
-                    <div id="roll" class="value">--.-°</div>
+                    <div id="roll" class="value">---<span class="fmt-deg">º</span></div>
                 </div>
                 <div class="card">
                     <div class="label">Pitch (Trim)</div>
-                    <div id="pitch" class="value">--.-°</div>
+                    <div id="pitch" class="value">---<span class="fmt-deg">º</span></div>
                 </div>
             </div>
         </div>
 
-        <!-- PANTALLA 2: PRE-START LINE (VACÍA) -->
-        <div id="screen-start" class="screen-view">
+        <!-- PANTALLA 2: GESTIÓN DEL TIEMPO (VACÍA) -->
+        <div id="screen-time" class="screen-view">
             <div class="empty-screen">
-                <h2>2. Pre-Start Line</h2>
+                <h2>2. Time Management</h2>
                 <p>Empty layout ready for Start Timer, Line Bias &amp; Distance to Line.</p>
             </div>
         </div>
 
-        <!-- PANTALLA 3: VMG & PERFORMANCE (VACÍA) -->
-        <div id="screen-vmg" class="screen-view">
+        <!-- PANTALLA 3: MUESTRAS DE VIENTO (VACÍA) -->
+        <div id="screen-wind" class="screen-view">
             <div class="empty-screen">
-                <h2>3. VMG &amp; Performance</h2>
-                <p>Empty layout ready for Target VMG, Tack Angles &amp; Wind Shift indicator.</p>
+                <h2>3. Wind Samples</h2>
+                <p>Empty layout ready for Wind Direction, Wind Speed &amp; Wind Shift samples.</p>
             </div>
         </div>
 
-        <!-- PANTALLA 4: WAYPOINTS / MARKS (VACÍA) -->
-        <div id="screen-marks" class="screen-view">
+        <!-- PANTALLA 4: WAYPOINTS (VACÍA) -->
+        <div id="screen-wayp" class="screen-view">
             <div class="empty-screen">
-                <h2>4. Waypoints / Marks</h2>
+                <h2>4. Waypoints</h2>
                 <p>Empty layout ready for Active Mark, DTW, BTW &amp; ETA.</p>
             </div>
         </div>
@@ -409,42 +511,55 @@
 
     <script>
         let ws;
-        let currentCog = 0;
+        let lastCogRaw = null;
         let currentPhoneHeading = 0;
         let lockedBearing = null;
 
         const MSG_TELEMETRY_BYTES = 64;
         const MSG_TYPE_TELEMETRY = 0;
+        const GPS_FLAG_HAS_FIX = 1 << 0;
 
-        const dropdown = document.getElementById('dropdown-menu');
-        const statusText = document.getElementById('stat-text');
+        const themeMenu = document.getElementById('theme-menu');
+        const statusBtn = document.getElementById('status');
         const led = document.getElementById('led');
+        const navWaypNameEl = document.getElementById('nav-wayp-name');
+        const navSogEl = document.getElementById('nav-sog-val');
+        const navCogEl = document.getElementById('nav-cog-val');
+        const navTimeEl = document.getElementById('nav-time-val');
+        const sogRawLabelEl = document.getElementById('sog-raw-label');
+        const spdEl = document.getElementById('spd');
+        const vmgEl = document.getElementById('vmg');
+        const latEl = document.getElementById('lat');
+        const lonEl = document.getElementById('lon');
+        const cogRawLabelEl = document.getElementById('cog-raw-label');
         const cogEl = document.getElementById('cog');
         const fixedBrgEl = document.getElementById('fixed-brg');
         const phoneCompassEl = document.getElementById('phone-compass');
         const btnLock = document.getElementById('btn-lock');
+        const rollCard = document.getElementById('card-roll');
+        const rollLabel = document.getElementById('roll-label');
+        const rollEl = document.getElementById('roll');
+        const pitchEl = document.getElementById('pitch');
 
-        function toggleMenu(event) {
+        function toggleThemeMenu(event) {
             event.stopPropagation();
-            dropdown.classList.toggle('open');
+            themeMenu.classList.toggle('open');
         }
 
         document.addEventListener('click', (event) => {
-            if (!dropdown.contains(event.target)) {
-                dropdown.classList.remove('open');
+            if (!themeMenu.contains(event.target)) {
+                themeMenu.classList.remove('open');
             }
         });
 
-        function switchScreen(screenId, titleText, btnElement) {
+        function switchScreen(screenId, btnElement) {
             document.querySelectorAll('.screen-view').forEach(el => el.classList.remove('active'));
             document.getElementById('screen-' + screenId).classList.add('active');
 
-            document.getElementById('current-screen-title').innerText = titleText;
-
-            document.querySelectorAll('.menu-item').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.remove('active'));
             btnElement.classList.add('active');
 
-            dropdown.classList.remove('open');
+            themeMenu.classList.remove('open');
         }
 
         function setTheme(mode) {
@@ -452,12 +567,130 @@
             document.querySelectorAll('.theme-btn').forEach(btn => btn.classList.remove('selected'));
             document.getElementById('btn-' + mode).classList.add('selected');
             localStorage.setItem('isha_theme', mode);
-            dropdown.classList.remove('open');
+            themeMenu.classList.remove('open');
         }
 
         const savedTheme = localStorage.getItem('isha_theme');
         if (savedTheme) {
             setTheme(savedTheme);
+        }
+
+        // Función unificada de formateo: recibe valor en la escala del socket, literal de métrica y parámetro opcional extra
+        function formatMetric(rawValue, metric, extra = null) {
+            const key = String(metric || '').trim().toUpperCase();
+            const spaceSpan = '<span class="fmt-space"></span>';
+
+            const wrapUnit = (valStr, unitStr, withSpace = true, unitClass = 'fmt-unit') =>
+                `<span class="fmt-val">${valStr}</span>${withSpace ? spaceSpan : ''}<span class="${unitClass}">${unitStr}</span>`;
+
+            const isValidNum = typeof rawValue === 'number' && isFinite(rawValue);
+
+            if (key === 'HEEL_SIDE') {
+                if (!isValidNum || rawValue === 0) return null;
+                return rawValue < 0 ? 'STBD' : 'PORT';
+            }
+
+            if (key === 'DELTA') {
+                const lockedDeg = (typeof extra === 'number' && isFinite(extra)) ? extra : null;
+                if (!isValidNum || lockedDeg === null) {
+                    return wrapUnit('---', 'º', false, 'fmt-deg');
+                }
+                const cogDeg = Math.round(rawValue / 100);
+                let delta = Math.round(cogDeg - lockedDeg);
+                while (delta > 180) delta -= 360;
+                while (delta < -180) delta += 360;
+                const prefix = delta > 0 ? '+' : '';
+                return prefix + wrapUnit(delta, 'º', false, 'fmt-deg');
+            }
+
+            if (!isValidNum) {
+                switch (key) {
+                    case 'SOG':
+                    case 'VMG':
+                        return wrapUnit('--.-', 'kn');
+                    case 'DIST':
+                        return wrapUnit('---', 'm');
+                    case 'COG':
+                    case 'HEADING':
+                    case 'BRG':
+                    case 'ROLL':
+                    case 'PITCH':
+                        return wrapUnit('---', 'º', false, 'fmt-deg');
+                    case 'LAT':
+                        return `<span class="fmt-val">-</span><span class="fmt-deg">º</span>${spaceSpan}<span class="fmt-val">--.-</span>${spaceSpan}<span class="fmt-unit">' N</span>`;
+                    case 'LON':
+                        return `<span class="fmt-val">-</span><span class="fmt-deg">º</span>${spaceSpan}<span class="fmt-val">--.-</span>${spaceSpan}<span class="fmt-unit">' E</span>`;
+                    case 'START':
+                        return '<span class="fmt-val">--:--</span>';
+                    case 'UNIX_TIME':
+                        return '<span class="fmt-val">--:--:--</span>';
+                    default:
+                        return '<span class="fmt-val">--</span>';
+                }
+            }
+
+            switch (key) {
+                case 'SOG':
+                case 'VMG': {
+                    const knots = rawValue / 100;
+                    const rounded = (Math.round(knots * 10) / 10).toFixed(1);
+                    const neg = rounded.startsWith('-');
+                    const unsigned = neg ? rounded.slice(1) : rounded;
+                    const [intPart, decPart] = unsigned.split('.');
+                    const padded = (neg ? '-' : '') + intPart.padStart(2, '0') + (decPart ? '.' + decPart : '');
+                    return wrapUnit(padded, 'kn');
+                }
+                case 'DIST': {
+                    if (rawValue < 0) return wrapUnit('---', 'm');
+                    const km = rawValue * 1.852;
+                    if (km < 1) return wrapUnit(Math.round(km * 1000), 'm');
+                    return wrapUnit(Number(km.toPrecision(3)).toString(), 'km');
+                }
+                case 'COG':
+                case 'HEADING':
+                case 'BRG': {
+                    const deg = Math.round(rawValue / 100);
+                    const normalizedDeg = ((deg % 360) + 360) % 360;
+                    return wrapUnit(normalizedDeg, 'º', false, 'fmt-deg');
+                }
+                case 'ROLL':
+                case 'PITCH': {
+                    const deg = Math.round(rawValue / 100);
+                    return wrapUnit(deg, 'º', false, 'fmt-deg');
+                }
+                case 'LAT':
+                case 'LON': {
+                    const isLat = key === 'LAT';
+                    const deg = rawValue / 10000000;
+                    const hemi = isLat ? (deg >= 0 ? 'N' : 'S') : (deg >= 0 ? 'E' : 'W');
+                    const absDeg = Math.abs(deg);
+                    let wholeDeg = Math.floor(absDeg);
+                    let roundedTenths = Math.round((absDeg - wholeDeg) * 600);
+                    if (roundedTenths >= 600) {
+                        roundedTenths = 0;
+                        wholeDeg += 1;
+                    }
+                    const minsStr = String(Math.floor(roundedTenths / 10)).padStart(2, '0') + '.' + (roundedTenths % 10);
+                    return `<span class="fmt-val">${wholeDeg}</span><span class="fmt-deg">º</span>${spaceSpan}<span class="fmt-val">${minsStr}</span>${spaceSpan}<span class="fmt-unit">' ${hemi}</span>`;
+                }
+                case 'START': {
+                    const sign = rawValue < 0 ? '-' : '+';
+                    const absSecs = Math.floor(Math.abs(rawValue));
+                    const hh = String(Math.floor(absSecs / 3600)).padStart(2, '0');
+                    const mm = String(Math.floor((absSecs % 3600) / 60)).padStart(2, '0');
+                    return `<span class="fmt-val">${sign}${hh}:${mm}</span>`;
+                }
+                case 'UNIX_TIME': {
+                    if (rawValue <= 0) return '<span class="fmt-val">--:--:--</span>';
+                    const d = new Date(rawValue * 1000);
+                    const hh = String(d.getUTCHours()).padStart(2, '0');
+                    const mm = String(d.getUTCMinutes()).padStart(2, '0');
+                    const ss = String(d.getUTCSeconds()).padStart(2, '0');
+                    return `<span class="fmt-val">${hh}:${mm}:${ss}</span>`;
+                }
+                default:
+                    return `<span class="fmt-val">${rawValue}</span>`;
+            }
         }
 
         // Decodifica MsgTelemetry (16 campos de 32 bits = 64 bytes, little-endian)
@@ -472,66 +705,94 @@
                 return null;
             }
 
+            const unixTimeRaw  = view.getUint32(4, true);
+            const secsStartRaw = view.getInt32(8, true);
+            const latRaw       = view.getInt32(12, true);
+            const lonRaw       = view.getInt32(16, true);
+            const sogRaw       = view.getInt32(20, true);
+            const cogRaw       = view.getInt32(24, true);
+            const gpsFlags     = view.getUint32(28, true);
+            const headingRaw   = view.getInt32(32, true);
+            const rollRaw      = view.getInt32(36, true);
+            const pitchRaw     = view.getInt32(40, true);
+            const gyroXRaw     = view.getInt32(44, true);
+            const gyroYRaw     = view.getInt32(48, true);
+            const gyroZRaw     = view.getInt32(52, true);
+            const windDirRaw   = view.getInt32(56, true);
+            const windSpdRaw   = view.getInt32(60, true);
+
+            const hasFix = (gpsFlags & GPS_FLAG_HAS_FIX) !== 0;
+
             return {
                 msgType,
                 txId: (msgId >>> 16) & 0xFFFF,
-                unixTime: view.getUint32(4, true),
-                secsToStart: view.getInt32(8, true),
-                lat: view.getInt32(12, true) / 10000000,
-                lon: view.getInt32(16, true) / 10000000,
-                spd: view.getInt32(20, true) / 10,
-                cog: view.getInt32(24, true) / 10,
-                navFlagsVar: view.getUint32(28, true),
-                heading: view.getInt32(32, true) / 10,
-                roll: view.getInt32(36, true) / 10,
-                pitch: view.getInt32(40, true) / 10,
-                gyroX: view.getInt32(44, true),
-                gyroY: view.getInt32(48, true),
-                gyroZ: view.getInt32(52, true),
-                windDir: view.getInt32(56, true),
-                windSpd: view.getInt32(60, true)
+                hasFix,
+                gpsFlags,
+                raw: {
+                    unixTime:  unixTimeRaw > 0 ? unixTimeRaw : null,
+                    secsStart: secsStartRaw,
+                    lat:       hasFix ? latRaw : null,
+                    lon:       hasFix ? lonRaw : null,
+                    sog:       hasFix ? sogRaw : null,
+                    cog:       hasFix ? cogRaw : null,
+                    heading:   headingRaw,
+                    roll:      rollRaw,
+                    pitch:     pitchRaw,
+                    gyroX:     gyroXRaw,
+                    gyroY:     gyroYRaw,
+                    gyroZ:     gyroZRaw,
+                    windDir:   windDirRaw,
+                    windSpd:   windSpdRaw
+                }
             };
         }
 
-        function applyTelemetry(data) {
-            if (!data) return;
+        function renderMenuConstants() {
+            const CONST_WP_NAME = 'Port';
+            navWaypNameEl.innerText = CONST_WP_NAME;
+        }
 
-            document.getElementById('spd').innerHTML = data.spd.toFixed(1) + " <span class='unit'>kn</span>";
-            document.getElementById('vmg').innerHTML = (0.0).toFixed(1) + " <span class='unit'>kn</span>";
+        function applyTelemetry(msg) {
+            const raw = (msg && msg.raw) ? msg.raw : {};
 
-            currentCog = data.cog;
-            cogEl.innerHTML = currentCog.toFixed(1) + "° <span class='unit'>Abs</span>";
+            navSogEl.innerHTML  = formatMetric(raw.sog, 'SOG');
+            navCogEl.innerHTML  = formatMetric(raw.cog, 'COG');
+            navTimeEl.innerHTML = formatMetric(raw.secsStart, 'START');
+
+            sogRawLabelEl.innerText = (typeof raw.sog === 'number' && isFinite(raw.sog)) ? String(raw.sog) : '--';
+            spdEl.innerHTML = formatMetric(raw.sog, 'SOG');
+
+            vmgEl.innerHTML = formatMetric(raw.vmg ?? null, 'VMG');
+            latEl.innerHTML = formatMetric(raw.lat, 'LAT');
+            lonEl.innerHTML = formatMetric(raw.lon, 'LON');
+
+            lastCogRaw = (typeof raw.cog === 'number' && isFinite(raw.cog)) ? raw.cog : null;
+            cogRawLabelEl.innerText = (lastCogRaw !== null) ? String(lastCogRaw) : '--';
+            cogEl.innerHTML =
+                formatMetric(raw.cog, 'COG') + "<span class='fmt-space'></span><span class='unit'>Abs</span>";
             if (lockedBearing !== null) {
                 updateBearingDisplay();
             }
 
-            const ns = data.lat >= 0 ? 'N' : 'S';
-            const ew = data.lon >= 0 ? 'E' : 'W';
-            document.getElementById('lat').innerText = Math.abs(data.lat).toFixed(4) + "° " + ns;
-            document.getElementById('lon').innerText = Math.abs(data.lon).toFixed(4) + "° " + ew;
-
-            const rollVal = data.roll;
-            const rollCard = document.getElementById('card-roll');
-            const rollLabel = document.getElementById('roll-label');
-            const rollEl = document.getElementById('roll');
-
+            const heelSide = formatMetric(raw.roll, 'HEEL_SIDE');
             rollCard.classList.remove('heel-stbd', 'heel-port');
-
-            if (rollVal < 0) {
+            if (heelSide === 'STBD') {
                 rollCard.classList.add('heel-stbd');
                 rollLabel.innerText = "Roll (Heel - Stbd)";
-                rollEl.innerHTML = rollVal.toFixed(1) + "°";
-            } else if (rollVal > 0) {
+            } else if (heelSide === 'PORT') {
                 rollCard.classList.add('heel-port');
                 rollLabel.innerText = "Roll (Heel - Port)";
-                rollEl.innerHTML = rollVal.toFixed(1) + "°";
             } else {
                 rollLabel.innerText = "Roll (Heel)";
-                rollEl.innerHTML = "0.0°";
             }
 
-            document.getElementById('pitch').innerHTML = data.pitch.toFixed(1) + "°";
+            rollEl.innerHTML  = formatMetric(raw.roll, 'ROLL');
+            pitchEl.innerHTML = formatMetric(raw.pitch, 'PITCH');
         }
+
+        // Inicialización de vistas al arrancar sin datos del ESP32
+        renderMenuConstants();
+        applyTelemetry(null);
 
         // --- WEBSOCKETS CON EL ESP32 ---
         function connect() {
@@ -539,12 +800,12 @@
             ws.binaryType = 'arraybuffer';
 
             ws.onopen = () => {
-                statusText.innerText = "Online";
+                statusBtn.title = "Online — Tap to select theme";
                 led.style.background = "#16a34a";
             };
 
             ws.onclose = () => {
-                statusText.innerText = "Reconnecting...";
+                statusBtn.title = "Reconnecting — Tap to select theme";
                 led.style.background = "#dc2626";
                 setTimeout(connect, 3000);
             };
@@ -560,13 +821,21 @@
                 } else {
                     try {
                         const data = JSON.parse(event.data);
+                        const hasFix = (typeof data.hasFix === 'boolean') ? data.hasFix : true;
                         applyTelemetry({
-                            spd: data.spd ?? 0,
-                            cog: data.cog ?? 0,
-                            lat: data.lat ?? 0,
-                            lon: data.lon ?? 0,
-                            roll: data.roll ?? 0,
-                            pitch: data.pitch ?? 0
+                            hasFix,
+                            raw: {
+                                unixTime:  data.unixTime ?? null,
+                                secsStart: data.secsStart ?? null,
+                                lat:       hasFix && typeof data.lat === 'number' ? Math.round(data.lat * 10000000) : null,
+                                lon:       hasFix && typeof data.lon === 'number' ? Math.round(data.lon * 10000000) : null,
+                                sog:       hasFix && typeof data.spd === 'number' ? Math.round(data.spd * 100) : null,
+                                cog:       hasFix && typeof data.cog === 'number' ? Math.round(data.cog * 100) : null,
+                                vmg:       typeof data.vmg === 'number' ? Math.round(data.vmg * 100) : null,
+                                heading:   typeof data.heading === 'number' ? Math.round(data.heading * 100) : null,
+                                roll:      typeof data.roll === 'number' ? Math.round(data.roll * 100) : null,
+                                pitch:     typeof data.pitch === 'number' ? Math.round(data.pitch * 100) : null
+                            }
                         });
                     } catch (e) {
                         console.error("WS message error:", e);
@@ -594,7 +863,7 @@
 
                 currentPhoneHeading = Math.round(heading);
                 if (currentPhoneHeading === 360) currentPhoneHeading = 0;
-                phoneCompassEl.innerHTML = currentPhoneHeading + "° <span class='unit'>MAG</span>";
+                phoneCompassEl.innerHTML = formatMetric(currentPhoneHeading * 100, 'HEADING') + "<span class='fmt-space'></span><span class='unit'>MAG</span>";
             }
         }
 
@@ -620,7 +889,7 @@
                 document.getElementById('camera-input').click();
             } else {
                 lockedBearing = null;
-                fixedBrgEl.innerHTML = "---° <span class='unit'>(---°)</span>";
+                fixedBrgEl.innerHTML = formatMetric(null, 'BRG') + "<span class='fmt-space'></span><span class='unit'>(" + formatMetric(null, 'DELTA') + ")</span>";
 
                 btnLock.innerText = "Lock Bearing";
                 btnLock.classList.remove('locked');
@@ -635,12 +904,9 @@
         }
 
         function updateBearingDisplay() {
-            let delta = Math.round(currentCog - lockedBearing);
-            while (delta > 180) delta -= 360;
-            while (delta < -180) delta += 360;
-
-            let deltaStr = (delta > 0 ? "+" + delta : delta) + "°";
-            fixedBrgEl.innerHTML = lockedBearing + "° <span class='unit'>(" + deltaStr + ")</span>";
+            const brgRaw = (lockedBearing !== null) ? lockedBearing * 100 : null;
+            const deltaHtml = formatMetric(lastCogRaw, 'DELTA', lockedBearing);
+            fixedBrgEl.innerHTML = formatMetric(brgRaw, 'BRG') + "<span class='fmt-space'></span><span class='unit'>(" + deltaHtml + ")</span>";
         }
     </script>
 </body>

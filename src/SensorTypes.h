@@ -2,6 +2,9 @@
 #define SENSOR_TYPES_H
 
 #include <Arduino.h>
+#include <stdint.h>
+#include <string.h>
+
 
 #pragma pack(push, 1)
 
@@ -38,18 +41,6 @@ struct Lsm303RawData {
     int16_t  mx, my, mz;
 };
 
-// 4. Datos de GPS
-struct GpsRmcPacket {
-    uint8_t  type      = TYPE_GPS_RMC;
-    uint32_t timestamp = 0;           // millis() del ESP32
-    uint32_t gpsTime   = 0;           // Hora UTC formateada (hhmmsscc)
-    uint32_t date      = 0;           // Fecha DDMMAA
-    int32_t  lat       = 0;           // Latitud * 10^7
-    int32_t  lon       = 0;           // Longitud * 10^7
-    uint16_t speed     = 0;           // Velocidad sobre el fondo en nudos (multiplicada por 10 o en float)
-    uint16_t course    = 0;           // Rumbo (Course Over Ground) en grados (multiplicado por 10)
-    uint8_t  valid     = 0;           // 1 si es 'A' (activo/válido), 0 si es 'V' (void)
-};
 
 #pragma pack(pop)
 
@@ -64,26 +55,24 @@ struct Lsm303FloatData {
 
 
 /*--------------------------------------------------*/
-#include <stdint.h>
-#include <string.h>
 
 struct MsgTelemetry {
   uint32_t msg_id;        // Campo 0: 16 bits bajos = tipo (ej. 0 = Tipo A), 16 bits altos = tx_id
-  uint32_t unix_time;     // Campo 1: segundos UTC desde 1970-01-01
-  int32_t  secs_to_start; // Campo 2: segundos hasta/desde la salida (con signo)
-  int32_t  lat;           // Campo 3: latitud escalada
-  int32_t  lon;           // Campo 4: longitud escalada
-  int32_t  sog;           // Campo 5: velocidad sobre el fondo
-  int32_t  cog;           // Campo 6: rumbo sobre el fondo
-  uint32_t nav_flags_var; // Campo 7: estado, modo y variación magnética
-  int32_t  heading;       // Campo 8: yaw / proa del BNO
-  int32_t  roll;          // Campo 9: roll del BNO
-  int32_t  pitch;         // Campo 10: pitch del BNO
-  int32_t  gyro_x;        // Campo 11: giroscopio X
-  int32_t  gyro_y;        // Campo 12: giroscopio Y
-  int32_t  gyro_z;        // Campo 13: giroscopio Z
-  int32_t  wind_dir;      // Campo 14: dirección viento aparente
-  int32_t  wind_spd;      // Campo 15: velocidad viento aparente
+  uint32_t unix_time;     // Campo 1: segundos UTC desde 1970-01-01 (NMEA RMC/ZDA)
+  int32_t  secs_start;    // Campo 2: segundos desde la salida (negativos antes de salir, positivos tras salir)
+  int32_t  lat;           // Campo 3: latitud en grados decimales × 1e7 (negativo = S, desde NMEA RMC/GGA)
+  int32_t  lon;           // Campo 4: longitud en grados decimales × 1e7 (negativo = W, desde NMEA RMC/GGA)
+  int32_t  sog;           // Campo 5: velocidad sobre el fondo en nudos × 100 (NMEA RMC/VTG)
+  int32_t  cog;           // Campo 6: rumbo sobre el fondo en grados verdaderos × 100 (NMEA RMC/VTG)
+  uint32_t gps_flags;     // Campo 7: bit 0 = fix válido (1=A/ok, 0=V), bits 1..2 = modo (0=N, 1=A, 2=D, 3=E), bit 3 = signo var. mag. (0=E/+, 1=W/-), bits 4..15 = var. mag. × 100, bits 16..31 = reservado/satélites
+  int32_t  heading;       // Campo 8: yaw / proa del BNO en grados × 100 (0..35999)
+  int32_t  roll;          // Campo 9: roll del BNO en grados × 100 (con signo)
+  int32_t  pitch;         // Campo 10: pitch del BNO en grados × 100 (con signo)
+  int32_t  gyro_x;        // Campo 11: velocidad angular X del BNO en °/s × 100
+  int32_t  gyro_y;        // Campo 12: velocidad angular Y del BNO en °/s × 100
+  int32_t  gyro_z;        // Campo 13: velocidad angular Z del BNO en °/s × 100
+  int32_t  wind_dir;      // Campo 14: dirección viento aparente en grados × 100
+  int32_t  wind_spd;      // Campo 15: velocidad viento aparente en nudos × 100
 };
 
 static_assert(sizeof(MsgTelemetry) == 64, "MsgTelemetry debe medir 64 bytes exactos");
@@ -103,42 +92,44 @@ static inline uint16_t get_tx_id(uint32_t msg_id) {
 struct MsgWaypoints {
   uint32_t msg_id;        // Campo 0: 16 bits bajos = tipo (ej. 1 = Tipo B), 16 bits altos = tx_id
   uint32_t unix_time;     // Campo 1: segundos UTC del registro o cambio
-  int32_t  secs_to_start; // Campo 2: segundos hasta/desde la salida al registrar (con signo)
-  int32_t  wp1_lat;       // Campo 3: waypoint 1 - latitud escalada
-  int32_t  wp1_lon;       // Campo 4: waypoint 1 - longitud escalada
-  int32_t  wp2_lat;       // Campo 5: waypoint 2 - latitud escalada
-  int32_t  wp2_lon;       // Campo 6: waypoint 2 - longitud escalada
-  int32_t  wp3_lat;       // Campo 7: waypoint 3 - latitud escalada
-  int32_t  wp3_lon;       // Campo 8: waypoint 3 - longitud escalada
-  int32_t  wp4_lat;       // Campo 9: waypoint 4 - latitud escalada
-  int32_t  wp4_lon;       // Campo 10: waypoint 4 - longitud escalada
-  int32_t  wp5_lat;       // Campo 11: waypoint 5 - latitud escalada
-  int32_t  wp5_lon;       // Campo 12: waypoint 5 - longitud escalada
-  int32_t  wp6_lat;       // Campo 13: waypoint 6 - latitud escalada
-  int32_t  wp6_lon;       // Campo 14: waypoint 6 - longitud escalada
+  int32_t  secs_start;    // Campo 2: segundos desde la salida al registrar (negativos antes de salir, positivos tras salir)
+  int32_t  wp1_lat;       // Campo 3: waypoint 1 - latitud en grados decimales × 1e7 (negativo = S)
+  int32_t  wp1_lon;       // Campo 4: waypoint 1 - longitud en grados decimales × 1e7 (negativo = W)
+  int32_t  wp2_lat;       // Campo 5: waypoint 2 - latitud en grados decimales × 1e7 (negativo = S)
+  int32_t  wp2_lon;       // Campo 6: waypoint 2 - longitud en grados decimales × 1e7 (negativo = W)
+  int32_t  wp3_lat;       // Campo 7: waypoint 3 - latitud en grados decimales × 1e7 (negativo = S)
+  int32_t  wp3_lon;       // Campo 8: waypoint 3 - longitud en grados decimales × 1e7 (negativo = W)
+  int32_t  wp4_lat;       // Campo 9: waypoint 4 - latitud en grados decimales × 1e7 (negativo = S)
+  int32_t  wp4_lon;       // Campo 10: waypoint 4 - longitud en grados decimales × 1e7 (negativo = W)
+  int32_t  wp5_lat;       // Campo 11: waypoint 5 - latitud en grados decimales × 1e7 (negativo = S)
+  int32_t  wp5_lon;       // Campo 12: waypoint 5 - longitud en grados decimales × 1e7 (negativo = W)
+  int32_t  wp6_lat;       // Campo 13: waypoint 6 - latitud en grados decimales × 1e7 (negativo = S)
+  int32_t  wp6_lon;       // Campo 14: waypoint 6 - longitud en grados decimales × 1e7 (negativo = W)
   uint32_t reserved;      // Campo 15: reservado / 0 (eliminado campo redundante de salida)
 };
+
 
 static_assert(sizeof(MsgWaypoints) == 64, "MsgWaypoints debe medir 64 bytes exactos");
 
 struct MsgUiInput {
   uint32_t msg_id;        // Campo 0: 16 bits bajos = tipo (ej. 2 = Tipo C), 16 bits altos = sample_seq / tx_id
   uint32_t unix_time;     // Campo 1: segundos UTC de la captura
-  int32_t  secs_to_start; // Campo 2: segundos hasta/desde la salida al capturar (con signo)
-  uint32_t tack_flags;    // Campo 3: bordo/amura (babor/estribor) y flags de estado/modo
-  int32_t  app_wind_dir;  // Campo 4: dirección del viento aparente enviada por el cliente
-  int32_t  app_wind_spd;  // Campo 5: velocidad del viento aparente enviada por el cliente
+  int32_t  secs_start;    // Campo 2: segundos desde la salida al capturar (negativos antes de salir, positivos tras salir)
+  uint32_t tack_flags;    // Campo 3: bits 0..1 = bordo/amura (0=desconocido, 1=babor, 2=estribor), bits 2..31 = flags de estado/modo
+  int32_t  app_wind_dir;  // Campo 4: dirección del viento aparente del cliente en grados × 100
+  int32_t  app_wind_spd;  // Campo 5: velocidad del viento aparente del cliente en nudos × 100
   int32_t  target_id;     // Campo 6: identificador del target seleccionado
-  int32_t  phone_bearing; // Campo 7: marcación de la brújula del teléfono (alidada)
-  int32_t  phone_lat;     // Campo 8: latitud del teléfono (escalada, o 0 si no aplica)
-  int32_t  phone_lon;     // Campo 9: longitud del teléfono (escalada, o 0 si no aplica)
-  uint32_t phone_acc_age; // Campo 10: precisión estimada / antigüedad de la posición del teléfono
+  int32_t  phone_bearing; // Campo 7: marcación de la brújula del teléfono (alidada) en grados × 100
+  int32_t  phone_lat;     // Campo 8: latitud del teléfono en grados decimales × 1e7 (negativo = S, 0 si no aplica)
+  int32_t  phone_lon;     // Campo 9: longitud del teléfono en grados decimales × 1e7 (negativo = W, 0 si no aplica)
+  uint32_t phone_acc_age; // Campo 10: bits 0..15 = precisión estimada (m × 100 o cm), bits 16..31 = antigüedad de posición (s o ms)
   uint32_t client_ip;     // Campo 11: IPv4 del cliente empaquetada en 32 bits (rellenada/asegurada por ESP32)
   int32_t  extra_1;       // Campo 12: auxiliar 1 / reservado
   int32_t  extra_2;       // Campo 13: auxiliar 2 / reservado
   int32_t  extra_3;       // Campo 14: auxiliar 3 / reservado
   int32_t  extra_4;       // Campo 15: auxiliar 4 / reservado
 };
+
 
 static_assert(sizeof(MsgUiInput) == 64, "MsgUiInput debe medir 64 bytes exactos");
 
