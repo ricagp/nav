@@ -116,10 +116,10 @@ struct MsgUiInput {
   uint32_t unix_time;     // Campo 1: segundos UTC de la captura
   int32_t  secs_start;    // Campo 2: segundos desde la salida al capturar (negativos antes de salir, positivos tras salir)
   uint32_t tack_flags;    // Campo 3: bits 0..1 = bordo/amura (0=desconocido, 1=babor, 2=estribor), bits 2..31 = flags de estado/modo
-  int32_t  app_wind_dir;  // Campo 4: dirección del viento aparente del cliente en grados × 100
-  int32_t  app_wind_spd;  // Campo 5: velocidad del viento aparente del cliente en nudos × 100
+  int32_t  awa;           // Campo 4: dirección (Ángulo) del viento aparente del cliente en grados × 100
+  int32_t  aws;           // Campo 5: velocidad (Speed)del viento aparente del cliente en nudos × 100
   int32_t  target_id;     // Campo 6: identificador del target seleccionado
-  int32_t  phone_bearing; // Campo 7: marcación de la brújula del teléfono (alidada) en grados × 100
+  int32_t  aliade;        // Campo 7: marcación de la brújula del teléfono (alidada) en grados × 100
   int32_t  phone_lat;     // Campo 8: latitud del teléfono en grados decimales × 1e7 (negativo = S, 0 si no aplica)
   int32_t  phone_lon;     // Campo 9: longitud del teléfono en grados decimales × 1e7 (negativo = W, 0 si no aplica)
   uint32_t phone_acc_age; // Campo 10: bits 0..15 = precisión estimada (m × 100 o cm), bits 16..31 = antigüedad de posición (s o ms)
