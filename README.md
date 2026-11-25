@@ -1,6 +1,7 @@
 
 # nav
 
+
 ## Entorno
 
 .venv\Scripts\activate.bat
@@ -16,6 +17,22 @@ python telemetria.py telemetria_17.bin
 * Compas: GY-51 LSM303
 * Tarjeta SD: Micro SD Card Module
 * https://billorfpv.com/producto/speedybee-bzgnss-bz-181-gps
+
+Tiendas
+* https://eckstein-shop.de: 
+    * Adafruit BNO085 (33.50 + 7 envío)
+    * Sparkfun BNO086 (49,55 + envío)
+    * Adafruit PowerBoost 1000 Charger 1A (24,14 + envío)
+    * Pololu S7V8F5 con SHDN apagado (11,84)
+* https://Berrybase.de
+    * Adafruit BNO085 37,50 + 10 envío
+    * Sparkfun BNO086 (41,90 + envío)
+* banggood.com: no fiable
+* flyingmachines.de
+    * Beitian BE-182 GPS (19,90, sin stock)
+* https://billorfpv.com
+    * Speedybee BZ-181 (21,99 + 4.95 envío, sin flash, a 3V6)
+
 
 # Conexiones
 

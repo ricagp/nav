@@ -69,47 +69,29 @@ void WebServerManager::trim(char* str) {
 }
 
 bool WebServerManager::loadConfiguration() {
-    File file = LittleFS.open("/config.ini", "r");
-    if (!file) {
-        Serial.println("[WebServer] No se pudo abrir /config.ini");
-        return false;
+    strncpy(ssid, g_webServerConfig.ssid, sizeof(ssid) - 1);
+    ssid[sizeof(ssid) - 1] = '\0';
+
+    strncpy(password, g_webServerConfig.password, sizeof(password) - 1);
+    password[sizeof(password) - 1] = '\0';
+
+    txPower = g_webServerConfig.txPower;
+
+    if (!localIp.fromString(g_webServerConfig.ip)) {
+        localIp.fromString("192.168.4.1");
+        Serial.println("[WebServer] IP no válida en config; usando 192.168.4.1");
     }
 
-    char lineBuffer[128];
-    while (file.available()) {
-        int len = file.readBytesUntil('\n', lineBuffer, sizeof(lineBuffer) - 1);
-        lineBuffer[len] = '\0';
-        if (len > 0 && lineBuffer[len - 1] == '\r') lineBuffer[len - 1] = '\0';
-
-        trim(lineBuffer);
-        if (lineBuffer[0] == '\0' || lineBuffer[0] == '#' || lineBuffer[0] == ';') continue;
-
-        char* eq = strchr(lineBuffer, '=');
-        if (eq != nullptr) {
-            *eq = '\0';
-            char* key = lineBuffer;
-            char* val = eq + 1;
-            trim(key);
-            trim(val);
-
-            if (strcmp(key, "ssid") == 0) {
-                strncpy(ssid, val, sizeof(ssid) - 1);
-                ssid[sizeof(ssid) - 1] = '\0';
-            } else if (strcmp(key, "password") == 0) {
-                strncpy(password, val, sizeof(password) - 1);
-                password[sizeof(password) - 1] = '\0';
-            } else if (strcmp(key, "tx_power") == 0) {
-                txPower = atoi(val);
-            } else if (strcmp(key, "ip") == 0) {
-                localIp.fromString(val);
-            } else if (strcmp(key, "gateway") == 0) {
-                gateway.fromString(val);
-            } else if (strcmp(key, "subnet") == 0) {
-                subnet.fromString(val);
-            }
-        }
+    if (!gateway.fromString(g_webServerConfig.gateway)) {
+        gateway.fromString("192.168.4.1");
+        Serial.println("[WebServer] Gateway no válido en config; usando 192.168.4.1");
     }
-    file.close();
+
+    if (!subnet.fromString(g_webServerConfig.subnet)) {
+        subnet.fromString("255.255.255.0");
+        Serial.println("[WebServer] Subnet no válida en config; usando 255.255.255.0");
+    }
+
     return true;
 }
 

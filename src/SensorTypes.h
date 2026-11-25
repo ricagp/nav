@@ -89,10 +89,21 @@ static inline uint16_t get_tx_id(uint32_t msg_id) {
   return static_cast<uint16_t>((msg_id >> 16) & 0xFFFFu);
 }
 
-struct MsgWaypoints {
+struct WebServerConfig {
+    char ssid[64] = "";
+    char password[64] = "";
+    int txPower = 0;
+    char ip[16] = "192.168.4.1";
+    char gateway[16] = "192.168.4.1";
+    char subnet[16] = "255.255.255.0";
+};
+
+struct MsgUserInput {
   uint32_t msg_id;        // Campo 0: 16 bits bajos = tipo (ej. 1 = Tipo B), 16 bits altos = tx_id
   uint32_t unix_time;     // Campo 1: segundos UTC del registro o cambio
   int32_t  secs_start;    // Campo 2: segundos desde la salida al registrar (negativos antes de salir, positivos tras salir)
+  int32_t  wp0_lat;       // Campo 3: waypoint 0 - latitud en grados decimales × 1e7 (negativo = S)
+  int32_t  wp0_lon;       // Campo 4: waypoint 0 - longitud en grados decimales × 1e7 (negativo = W)
   int32_t  wp1_lat;       // Campo 3: waypoint 1 - latitud en grados decimales × 1e7 (negativo = S)
   int32_t  wp1_lon;       // Campo 4: waypoint 1 - longitud en grados decimales × 1e7 (negativo = W)
   int32_t  wp2_lat;       // Campo 5: waypoint 2 - latitud en grados decimales × 1e7 (negativo = S)
@@ -103,13 +114,14 @@ struct MsgWaypoints {
   int32_t  wp4_lon;       // Campo 10: waypoint 4 - longitud en grados decimales × 1e7 (negativo = W)
   int32_t  wp5_lat;       // Campo 11: waypoint 5 - latitud en grados decimales × 1e7 (negativo = S)
   int32_t  wp5_lon;       // Campo 12: waypoint 5 - longitud en grados decimales × 1e7 (negativo = W)
-  int32_t  wp6_lat;       // Campo 13: waypoint 6 - latitud en grados decimales × 1e7 (negativo = S)
-  int32_t  wp6_lon;       // Campo 14: waypoint 6 - longitud en grados decimales × 1e7 (negativo = W)
   uint32_t reserved;      // Campo 15: reservado / 0 (eliminado campo redundante de salida)
 };
 
+extern WebServerConfig g_webServerConfig;
+extern MsgUserInput g_userInput;
 
-static_assert(sizeof(MsgWaypoints) == 64, "MsgWaypoints debe medir 64 bytes exactos");
+
+static_assert(sizeof(MsgUserInput) == 64, "MsgUserInput debe medir 64 bytes exactos");
 
 struct MsgUiInput {
   uint32_t msg_id;        // Campo 0: 16 bits bajos = tipo (ej. 2 = Tipo C), 16 bits altos = sample_seq / tx_id

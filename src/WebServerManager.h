@@ -8,6 +8,7 @@
 #include <WebSocketsServer.h>
 #include <LittleFS.h>
 #include "IUpdatable.h"
+#include "SensorTypes.h"
 
 class WebServerManager : public IUpdatable {
 private:

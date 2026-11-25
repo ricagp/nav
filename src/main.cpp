@@ -2,6 +2,10 @@
 #include <math.h>
 #include <string.h>
 #include "SensorTypes.h"
+
+WebServerConfig g_webServerConfig;
+MsgUserInput g_userInput;
+
 #include "MicroSdManager.h"
 #include "NavStorage.h"
 #include "ImuManager.h"
@@ -20,6 +24,7 @@ const unsigned long REFRESH_INTERVAL_MS = DISPLAY_INTERVAL_MS;
 #endif
 
 static const uint16_t MSG_TYPE_TELEMETRY = 0;
+
 
 MicroSdManager sd(5);
 NavStorage navStorage(sd);
@@ -56,6 +61,130 @@ void buildTelemetryMsg(MsgTelemetry& out,
     out.wind_spd   = 0;
 }
 
+namespace { // namespace anónimo: visible solo dentro de este .cpp
+
+enum class Section {
+    None,
+    WebServer,
+    Waypoints
+};
+
+void trimInPlace(char* str) {
+    if (!str) return;
+
+    char* start = str;
+    while (*start && isspace(static_cast<unsigned char>(*start))) {
+        ++start;
+    }
+    if (start != str) {
+        memmove(str, start, strlen(start) + 1);
+    }
+
+    size_t len = strlen(str);
+    while (len > 0 && isspace(static_cast<unsigned char>(str[len - 1]))) {
+        str[--len] = '\0';
+    }
+}
+
+int32_t parseInt32(const char* val) {
+    return static_cast<int32_t>(strtol(val, nullptr, 10));
+}
+
+} // namespace
+
+bool loadConfigFile(const char* path, WebServerConfig& webCfg, MsgUserInput& userInput) {
+    // Misma lógica de lectura de [WebServer] y [Waypoints]
+    File file = LittleFS.open(path, "r");
+    if (!file) {
+        return false;
+    }
+
+    Section currentSection = Section::None;
+    char lineBuffer[128];
+
+    while (file.available()) {
+        int len = file.readBytesUntil('\n', lineBuffer, sizeof(lineBuffer) - 1);
+        if (len < 0) len = 0;
+        lineBuffer[len] = '\0';
+
+        if (len > 0 && lineBuffer[len - 1] == '\r') {
+            lineBuffer[--len] = '\0';
+        }
+
+        trimInPlace(lineBuffer);
+        if (lineBuffer[0] == '\0' || lineBuffer[0] == '#' || lineBuffer[0] == ';') {
+            continue;
+        }
+
+        if (lineBuffer[0] == '[') {
+            char* endBracket = strchr(lineBuffer, ']');
+            if (endBracket != nullptr) {
+                *endBracket = '\0';
+                char* secName = lineBuffer + 1;
+                trimInPlace(secName);
+
+                if (strcmp(secName, "WebServer") == 0) {
+                    currentSection = Section::WebServer;
+                } else if (strcmp(secName, "Waypoints") == 0) {
+                    currentSection = Section::Waypoints;
+                } else {
+                    currentSection = Section::None;
+                }
+            }
+            continue;
+        }
+
+        char* eq = strchr(lineBuffer, '=');
+        if (eq == nullptr) {
+            continue;
+        }
+
+        *eq = '\0';
+        char* key = lineBuffer;
+        char* val = eq + 1;
+        trimInPlace(key);
+        trimInPlace(val);
+
+        if (currentSection == Section::WebServer) {
+            if (strcmp(key, "ssid") == 0) {
+                strncpy(webCfg.ssid, val, sizeof(webCfg.ssid) - 1);
+                webCfg.ssid[sizeof(webCfg.ssid) - 1] = '\0';
+            } else if (strcmp(key, "password") == 0) {
+                strncpy(webCfg.password, val, sizeof(webCfg.password) - 1);
+                webCfg.password[sizeof(webCfg.password) - 1] = '\0';
+            } else if (strcmp(key, "tx_power") == 0) {
+                webCfg.txPower = atoi(val);
+            } else if (strcmp(key, "ip") == 0) {
+                strncpy(webCfg.ip, val, sizeof(webCfg.ip) - 1);
+                webCfg.ip[sizeof(webCfg.ip) - 1] = '\0';
+            } else if (strcmp(key, "gateway") == 0) {
+                strncpy(webCfg.gateway, val, sizeof(webCfg.gateway) - 1);
+                webCfg.gateway[sizeof(webCfg.gateway) - 1] = '\0';
+            } else if (strcmp(key, "subnet") == 0) {
+                strncpy(webCfg.subnet, val, sizeof(webCfg.subnet) - 1);
+                webCfg.subnet[sizeof(webCfg.subnet) - 1] = '\0';
+            }
+        } else if (currentSection == Section::Waypoints) {
+            if (strcmp(key, "wp0_lat") == 0)      userInput.wp0_lat = parseInt32(val);
+            else if (strcmp(key, "wp0_lon") == 0) userInput.wp0_lon = parseInt32(val);
+            else if (strcmp(key, "wp1_lat") == 0) userInput.wp1_lat = parseInt32(val);
+            else if (strcmp(key, "wp1_lon") == 0) userInput.wp1_lon = parseInt32(val);
+            else if (strcmp(key, "wp2_lat") == 0) userInput.wp2_lat = parseInt32(val);
+            else if (strcmp(key, "wp2_lon") == 0) userInput.wp2_lon = parseInt32(val);
+            else if (strcmp(key, "wp3_lat") == 0) userInput.wp3_lat = parseInt32(val);
+            else if (strcmp(key, "wp3_lon") == 0) userInput.wp3_lon = parseInt32(val);
+            else if (strcmp(key, "wp4_lat") == 0) userInput.wp4_lat = parseInt32(val);
+            else if (strcmp(key, "wp4_lon") == 0) userInput.wp4_lon = parseInt32(val);
+            else if (strcmp(key, "wp5_lat") == 0) userInput.wp5_lat = parseInt32(val);
+            else if (strcmp(key, "wp5_lon") == 0) userInput.wp5_lon = parseInt32(val);
+        }
+    }
+
+    file.close();
+    return true;
+}
+
+
 void setup() {
     Serial.begin(115200);
     Wire.begin();
@@ -66,6 +195,18 @@ void setup() {
     oled.setLine(0, "Iniciando sistema...");
     oled.setLine(1, "Espere por favor...");
     oled.update();
+
+    if (!LittleFS.begin()) {
+        Serial.println("[WARN] No se pudo montar LittleFS.");
+    } else {
+        if (loadConfigFile("/config.ini", g_webServerConfig, g_userInput)) {
+            Serial.println("[CFG] Configuración cargada desde /config.ini.");
+        } else {
+            Serial.println("[WARN] No se pudo leer /config.ini; se usan valores por defecto.");
+        }
+        // LittleFS.end(); // Descomentar si se desea desmontar el FS tras leer la configuración
+    }
+    
 
     if (!sd.begin()) {
         Serial.println("[SD] Error: No se pudo inicializar la tarjeta SD (Comprobar inserción).");

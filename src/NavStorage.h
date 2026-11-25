@@ -33,18 +33,18 @@ public:
     return _sd.writePacket(msg);
   }
 
-  bool saveWaypointsDaily(const MsgWaypoints& wpts, const char* dateTag = nullptr) {
-    return _sd.appendDailyRecord("/wpts", wpts, dateTag, true);
-  }
+  // bool saveWaypointsDaily(const MsgWaypoints& wpts, const char* dateTag = nullptr) {
+  //   return _sd.appendDailyRecord("/wpts", wpts, dateTag, true);
+  // }
 
-  bool saveSampleDaily(const MsgTelemetry& currentSensors,
-                       const MsgUiInput& fromClient,
-                       uint32_t clientIpU32,
-                       const char* dateTag = nullptr) {
-    SdTelemetryUiInput record;
-    build_sd_telemetry_ui_input(record, currentSensors, fromClient, clientIpU32);
-    return _sd.appendDailyRecord("/samples", record, dateTag, true);
-  }
+  // bool saveSampleDaily(const MsgTelemetry& currentSensors,
+  //                      const MsgUiInput& fromClient,
+  //                      uint32_t clientIpU32,
+  //                      const char* dateTag = nullptr) {
+  //   SdTelemetryUiInput record;
+  //   build_sd_telemetry_ui_input(record, currentSensors, fromClient, clientIpU32);
+  //   return _sd.appendDailyRecord("/samples", record, dateTag, true);
+  // }
 
   void endSession() {
     _sd.close();
