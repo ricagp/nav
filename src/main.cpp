@@ -25,7 +25,6 @@ const unsigned long REFRESH_INTERVAL_MS = DISPLAY_INTERVAL_MS;
 
 static const uint16_t MSG_TYPE_TELEMETRY = 0;
 
-
 MicroSdManager sd(5);
 NavStorage navStorage(sd);
 ImuManagerLsm303 imuLsm303(Wire);
@@ -38,6 +37,7 @@ WebServerManager webServerManager;
 MsgTelemetry currentTelemetry = {};
 
 unsigned long lastDisplayMillis = 0;
+bool sdMounted = false;
 uint32_t recordedPackets = 0;
 uint32_t recordedMinutes = 0;
 int32_t secsStart = 0;
@@ -57,8 +57,8 @@ void buildTelemetryMsg(MsgTelemetry& out,
     // Vuelca orientación (grados ×100) y giroscopio (°/s ×100)
     imu.toTelemetry(out);
 
-    out.wind_dir   = 0;
-    out.wind_spd   = 0;
+    //out.awd   = 0;
+    //out.wind_spd   = 0;
 }
 
 namespace { // namespace anónimo: visible solo dentro de este .cpp
@@ -184,7 +184,6 @@ bool loadConfigFile(const char* path, WebServerConfig& webCfg, MsgUserInput& use
     return true;
 }
 
-
 void setup() {
     Serial.begin(115200);
     Wire.begin();
@@ -206,17 +205,18 @@ void setup() {
         }
         // LittleFS.end(); // Descomentar si se desea desmontar el FS tras leer la configuración
     }
-    
 
-    if (!sd.begin()) {
-        Serial.println("[SD] Error: No se pudo inicializar la tarjeta SD (Comprobar inserción).");
-    } else {
-        if (navStorage.beginSession("/telemetria")) {
-            Serial.println("[SD] Fichero de registro de sesión preparado para escritura.");
-        } else {
-            Serial.println("[ERROR] No se pudo abrir el archivo de log en la SD.");
-        }
-    }
+    sd.begin();
+    // sdMounted = sd.begin();
+    // if (!sdMounted) {
+    //     Serial.println("[SD] Error: No se pudo inicializar la tarjeta SD (Comprobar inserción).");
+    // } else {
+    //     if (navStorage.beginSession("/telemetria")) {
+    //         Serial.println("[SD] Fichero de registro de sesión preparado para escritura.");
+    //     } else {
+    //         Serial.println("[ERROR] No se pudo abrir el archivo de log en la SD.");
+    //     }
+    // }
 
     if (!imuManager.begin()) {
         Serial.println("[ERROR] No se pudo detectar el sensor LSM303.");
@@ -232,7 +232,8 @@ void setup() {
     Serial.println("[GPS] GpsManager iniciado. Esperando cobertura de satélites...");
 
     oled.setLine(0, "Sistema Listo");
-    oled.setLine(1, "Buscando GPS...");
+    //oled.setLine(1, sdMounted ? "Buscando GPS..." : "Error tarjeta SD");
+    oled.setLine(1, sd.isMounted() ? "Buscando GPS..." : "Error tarjeta SD");
     oled.update();
 
     Serial.println("--- SISTEMA LISTO Y EN BUCLE DE ADQUISICIÓN ---\n");
@@ -245,15 +246,22 @@ void loop() {
     imuManager.update();
 
     if (gpsManager.update()) {
-        navStorage.updateDateFromNmea(gpsManager.lastNmeaDate());
+        // navStorage.updateDateFromNmea(gpsManager.lastNmeaDate());
 
         buildTelemetryMsg(currentTelemetry, gpsManager, imuManager, navStorage.currentTxId());
-
-        size_t written = navStorage.logTelemetry(currentTelemetry);
+        navStorage.setDate(1795564800U); // 25Nov2026
+        size_t written = navStorage.recordTelemetry(currentTelemetry);
         if (written == sizeof(MsgTelemetry)) {
             recordedPackets++;
             recordedMinutes += 1;
         }
+
+
+        // size_t written = navStorage.logTelemetry(currentTelemetry);
+        // if (written == sizeof(MsgTelemetry)) {
+        //     recordedPackets++;
+        //     recordedMinutes += 1;
+        // }
 
 #if DEBUG_GPS
         Serial.printf("[LOG] GPS Trama recibida | Hora cs: %u | Estado: %c\n",
@@ -266,12 +274,17 @@ void loop() {
 
         MsgTelemetry txMsg;
         buildTelemetryMsg(txMsg, gpsManager, imuManager, navStorage.currentTxId());
+        
         webServerManager.broadcastBinary(reinterpret_cast<const uint8_t*>(&txMsg), sizeof(MsgTelemetry));
 
         char buf[22];
         uint32_t blockCount = recordedMinutes / 60;
-        unsigned currentFileNum = (sd.fileIndex > 0) ? (unsigned)sd.fileIndex : 0U;
+        //unsigned currentFileNum = (sd.fileIndex > 0) ? (unsigned)sd.fileIndex : 0U;
 
+        // if (!sdMounted) {
+        //     snprintf(buf, sizeof(buf), "NO SD %02u#%02u",
+        //              currentFileNum, static_cast<unsigned>(blockCount));
+        // } else if (gpsManager.hasFix()) {
         if (gpsManager.hasFix()) {
             float latDeg = static_cast<float>(txMsg.lat) / 10000000.0f;
             float lonDeg = static_cast<float>(txMsg.lon) / 10000000.0f;
@@ -282,12 +295,15 @@ void loop() {
             float latMin = fabsf(latDeg - static_cast<float>(static_cast<int>(latDeg))) * 60.0f;
             float lonMin = fabsf(lonDeg - static_cast<float>(static_cast<int>(lonDeg))) * 60.0f;
 
-            snprintf(buf, sizeof(buf), "%02u#%02u %.1f%c %.1f%c",
-                     currentFileNum, static_cast<unsigned>(blockCount),
-                     latMin, ns, lonMin, ew);
+            // snprintf(buf, sizeof(buf), "%02u#%02u %.1f%c %.1f%c",
+            //          currentFileNum, static_cast<unsigned>(blockCount),
+            //          latMin, ns, lonMin, ew);
+            snprintf(buf, sizeof(buf), "%s %.1f%c %.1f%c", sd.status(), latMin, ns, lonMin, ew);
+
         } else {
-            snprintf(buf, sizeof(buf), "%02u#%02u NOFIX",
-                     currentFileNum, static_cast<unsigned>(blockCount));
+            // snprintf(buf, sizeof(buf), "%02u#%02u NOFIX",
+            //          currentFileNum, static_cast<unsigned>(blockCount));
+            snprintf(buf, sizeof(buf), "%s, NO FIX", sd.status());
         }
         oled.setLine(0, buf);
 

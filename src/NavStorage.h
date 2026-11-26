@@ -1,58 +1,176 @@
-#ifndef NAV_STORAGE_H
-#define NAV_STORAGE_H
+#pragma once
 
-#include "SensorTypes.h"
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
 #include "MicroSdManager.h"
+#include "SensorTypes.h"
 
 class NavStorage {
 public:
-  explicit NavStorage(MicroSdManager& sd)
-      : _sd(sd), _txId(0) {}
+    // Inicializa el gestor vinculando la SD y fijando el registro de usuario por defecto con tx_id = 0.
+    explicit NavStorage(MicroSdManager& sd)
+        : _sd(sd),
+          _defaultUserInput(makeDefaultInput()) {}
 
-  bool beginSession(const char* logPrefix = "/telemetria") {
-    return _sd.openNextLog(logPrefix);
-  }
+    // Cierra los ficheros de telemetría y usuario si siguen abiertos al destruir la instancia.
+    ~NavStorage() {
+        close();
+    }
 
-  void updateDateFromNmea(uint32_t ddmmyy) {
-    _sd.setDateFromNmeaDdmmyy(ddmmyy);
-  }
+    // Fija la fecha inicial de sesión y abre en la raíz los ficheros yyyymmdd_tel.bin y yyyymmdd_ui.bin.
+    bool setDate(uint32_t unixTime) {
+        if (_filesOpened) {
+            return true;
+        }
 
-  void updateDateFromUnixTime(uint32_t unixTime) {
-    _sd.setDateFromUnixTime(unixTime);
-  }
+        if (!_sd.isMounted() || unixTime < MIN_VALID_UNIX_TIME) {
+            Serial.printf("[NAV][ERR] gmtime_r fallo para unixTime=%u\n", unixTime);
+            return false;
+        }
 
-  uint16_t nextTxId() {
-    return ++_txId;
-  }
+        time_t raw = static_cast<time_t>(unixTime);
+        struct tm utcTm {};
+        if (gmtime_r(&raw, &utcTm) == nullptr) {
+            Serial.printf("[NAV][ERR] gmtime_r fallo para unixTime=%u\n", unixTime);
+            return false;
+        }
 
-  uint16_t currentTxId() const {
-    return _txId;
-  }
+        snprintf(_telPath, sizeof(_telPath), "/%04d%02d%02d_tel.bin",
+                 utcTm.tm_year + 1900, utcTm.tm_mon + 1, utcTm.tm_mday);
+        snprintf(_uiPath, sizeof(_uiPath), "/%04d%02d%02d_ui.bin",
+                 utcTm.tm_year + 1900, utcTm.tm_mon + 1, utcTm.tm_mday);
 
-  size_t logTelemetry(const MsgTelemetry& msg) {
-    return _sd.writePacket(msg);
-  }
+        _telFile = _sd.open(_telPath, FILE_APPEND);
+        if (!_telFile) {
+            return false;
+        }
 
-  // bool saveWaypointsDaily(const MsgWaypoints& wpts, const char* dateTag = nullptr) {
-  //   return _sd.appendDailyRecord("/wpts", wpts, dateTag, true);
-  // }
+        _uiFile = _sd.open(_uiPath, FILE_APPEND);
+        if (!_uiFile) {
+            _sd.close(_telFile);
+            return false;
+        }
 
-  // bool saveSampleDaily(const MsgTelemetry& currentSensors,
-  //                      const MsgUiInput& fromClient,
-  //                      uint32_t clientIpU32,
-  //                      const char* dateTag = nullptr) {
-  //   SdTelemetryUiInput record;
-  //   build_sd_telemetry_ui_input(record, currentSensors, fromClient, clientIpU32);
-  //   return _sd.appendDailyRecord("/samples", record, dateTag, true);
-  // }
+        _filesOpened = true;
+        return true;
+    }
 
-  void endSession() {
-    _sd.close();
-  }
+    uint32_t telemetryCount() const {
+        return _telemetryCount;
+    }
 
+    // Escribe un registro de telemetría sin forzar flush si ya hay una fecha válida establecida.
+    size_t recordTelemetry(const MsgTelemetry& telemetry) {
+        Serial.printf("\nr");
+        if (!_filesOpened && !setDate(telemetry.unix_time)) {
+            return 0;
+        }
+        size_t written = _sd.writePacket(_telFile, telemetry, false);
+        if (written == sizeof(MsgTelemetry)) {
+            ++_telemetryCount;
+            if ((_telemetryCount * sizeof(MsgTelemetry)) % 512U == 0U) {
+                _sd.flush(_telFile);
+                Serial.println(" [F]");
+            }
+            Serial.printf("#%u", _telemetryCount);
+        }
+        
+        Serial.printf(", Size=%u, Total=%u", static_cast<unsigned>(written), static_cast<unsigned>(_telFile.size()));
+        return written;
+    }
+
+    // Escribe un registro de entrada de usuario con flush inmediato y actualiza la copia en caché.
+    bool recordUserInput(const MsgUserInput& input) {
+        if (!_filesOpened && !setDate(input.unix_time)) {
+            return false;
+        }
+
+        size_t written = _sd.writePacket(_uiFile, input, true);
+        if (written != sizeof(MsgUserInput)) {
+            return false;
+        }
+
+        _lastUserInput = input;
+        _hasUserInput = true;
+        return true;
+    }
+
+    // Devuelve el último registro de usuario desde caché, fichero existente o el defecto con tx_id = 0.
+    MsgUserInput getUserInput() {
+        if (_hasUserInput) {
+            return _lastUserInput;
+        }
+
+        if (_filesOpened && _uiFile.seek(0)) {
+            MsgUserInput candidate{};
+            bool foundAny = false;
+
+            while (_uiFile.read(reinterpret_cast<uint8_t*>(&candidate), sizeof(MsgUserInput)) == sizeof(MsgUserInput)) {
+                _lastUserInput = candidate;
+                foundAny = true;
+            }
+
+            if (foundAny) {
+                _hasUserInput = true;
+                return _lastUserInput;
+            }
+        }
+
+        return _defaultUserInput;
+    }
+
+    // Indica si los ficheros diarios ya han sido creados y abiertos.
+    bool isReady() const {
+        return _filesOpened;
+    }
+
+    // Devuelve la ruta del fichero de telemetría activo.
+    const char* telFilePath() const {
+        return _telPath;
+    }
+
+    // Devuelve la ruta del fichero de interfaz de usuario activo.
+    const char* uiFilePath() const {
+        return _uiPath;
+    }
+
+    // Vuelca y cierra ambos ficheros si están abiertos.
+    void close() {
+        if (_telFile) {
+            _sd.close(_telFile);
+        }
+        if (_uiFile) {
+            _sd.close(_uiFile);
+        }
+        _filesOpened = false;
+    }
+
+    uint16_t currentTxId() {
+        MsgUserInput latest = getUserInput();
+        return get_tx_id(latest.msg_id);
+    }
 private:
-  MicroSdManager& _sd;
-  uint16_t        _txId;
-};
+    static constexpr uint32_t MIN_VALID_UNIX_TIME = 1704067200U;  // 2024-01-01 00:00:00 UTC
 
-#endif // NAV_STORAGE_H
+    // Construye el registro MsgUserInput inicial por defecto con tx_id = 0.
+    static MsgUserInput makeDefaultInput() {
+        MsgUserInput def{};
+        def.msg_id = make_msg_id(0U, 0U);
+        return def;
+    }
+
+    MicroSdManager& _sd;
+    MsgUserInput _defaultUserInput{};
+    File _telFile;
+    File _uiFile;
+    bool _filesOpened = false;
+    bool _hasUserInput = false;
+    char _telPath[24] = {0};
+    char _uiPath[24] = {0};
+    MsgUserInput _lastUserInput{};
+    uint32_t _telemetryCount = 0;
+};
