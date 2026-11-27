@@ -1,316 +1,896 @@
-// Lógica de la vista dash — Regatta (dash.js)
+let ws;
+let active_view = 'main'; // 'main' | 'map' | 'wayp' | 'wind' | 'time'
 
-(function () {
-    const EARTH_RADIUS_M = 6371000;
-    const METERS_PER_NM = 1852;
-    const DEG_TO_RAD = Math.PI / 180;
-    const RAD_TO_DEG = 180 / Math.PI;
+// Tamaños y máscaras de protocolo alineados con MsgTelemetry (64 B) y MsgUI (84 B)
+const MSG_TELEMETRY_BYTES = 64;
+const MSG_UI_BYTES        = 84;
+const MSG_ID_UI_FLAG      = 0x80000000;
+const TX_ID_MASK          = 0x0000FFFF;
+const GPS_FLAG_HAS_FIX    = 1 << 0;
+const TACK_MASK           = 0x00000003; // bits 0..1: 0=desconocido, 1=babor, 2=estribor
 
-    const DEFAULT_WAYPOINTS = [
-        { id: 0, name: 'Port',     lat: 0, lon: 0 },
-        { id: 1, name: 'Cometee',  lat: 0, lon: 0 },
-        { id: 2, name: 'Pin',      lat: 0, lon: 0 },
-        { id: 3, name: 'Windward', lat: 0, lon: 0 },
-        { id: 4, name: 'Gate',     lat: 0, lon: 0 },
-        { id: 5, name: 'Aux',      lat: 0, lon: 0 }
-    ];
+const MAX_WIND_SAMPLES = 20;
+const WIND_SAMPLES_STORAGE_KEY = 'isha_wind_samples_v1';
 
-    const state = {
-        lat: null,
-        lon: null,
-        cog: null,
-        sog: null,
-        utcSeconds: null,
-        startSeconds: null,
-        windSpd: null,
-        windDir: null,
-        heading: null,
-        yaw: null,
-        pitch: null,
-        roll: null,
-        ax: null,
-        ay: null,
-        az: null,
-        targetIndex: 0,
-        waypoints: DEFAULT_WAYPOINTS.map((wp) => ({ ...wp }))
+// Estado espejo de struct MsgTelemetry (64 bytes, little-endian)
+const tel_state = {
+    msg_id:    0,
+    millis:    0,
+    unix_time: null,
+    lat:       null,
+    lon:       null,
+    sog:       null,
+    cog:       null,
+    heading:   null,
+    roll:      null,
+    pitch:     null,
+    awa:       null,
+    aws:       null
+};
+
+// Estado espejo de struct MsgUI (84 bytes, little-endian)
+const ui_state = {
+    msg_id:     MSG_ID_UI_FLAG >>> 0,
+    millis:     0,
+    unix_time:  0,
+    wp0_lat:    0,
+    wp0_lon:    0,
+    wp1_lat:    0,
+    wp1_lon:    0,
+    wp2_lat:    0,
+    wp2_lon:    0,
+    wp3_lat:    0,
+    wp3_lon:    0,
+    wp4_lat:    0,
+    wp4_lon:    0,
+    wp5_lat:    0,
+    wp5_lon:    0,
+    secs_start: null,
+    tack_flags: 0,
+    twa:        null,
+    tws:        null,
+    target_id:  0,
+    aliade:     null
+};
+
+// Estado de sincronización de tx_id en el cliente
+let client_tx_id = 0;        // Último tx_id conocido/confirmado del servidor
+let pending_ui_state = null;  // Copia del MsgUI pendiente si vamos por delante esperando confirmación
+
+// Variables auxiliares locales de interfaz
+let selected_wp_index = 0;
+let live_aliade_deg   = null;
+let wind_samples      = [];
+
+const theme_menu          = document.getElementById('theme_menu');
+const led                 = document.getElementById('led');
+const line_status_text_el = document.getElementById('line_status_text');
+
+// Referencias de líneas de widgets (en snake_case según campos de MsgTelemetry y MsgUI)
+const line_lat_el         = document.getElementById('line_lat');
+const line_lon_el         = document.getElementById('line_lon');
+const line_target_id_el   = document.getElementById('line_target_id');
+const line_target_nav_el  = document.getElementById('line_target_nav');
+const line_awa_el         = document.getElementById('line_awa');
+const line_aws_el         = document.getElementById('line_aws');
+const line_unix_time_el   = document.getElementById('line_unix_time');
+const line_secs_start_el  = document.getElementById('line_secs_start');
+const line_cog_el         = document.getElementById('line_cog');
+const line_aliade_el      = document.getElementById('line_aliade');
+const line_roll_el        = document.getElementById('line_roll');
+const line_pitch_el       = document.getElementById('line_pitch');
+const line_sog_el         = document.getElementById('line_sog');
+const line_vmg_el         = document.getElementById('line_vmg');
+const line_aliade_live_el = document.getElementById('line_aliade_live');
+const line_heading_el     = document.getElementById('line_heading');
+
+const BEAUFORT_RANGES = {
+    1:  { min: 0.0,  max: 4.0 },
+    2:  { min: 4.0,  max: 7.0 },
+    3:  { min: 7.0,  max: 11.0 },
+    4:  { min: 11.0, max: 16.0 },
+    5:  { min: 16.0, max: 21.0 },
+    6:  { min: 21.0, max: 27.0 },
+    7:  { min: 27.0, max: 33.0 },
+    8:  { min: 33.0, max: 40.0 },
+    9:  { min: 40.0, max: 47.0 },
+    10: { min: 47.0, max: 55.0 },
+    11: { min: 55.0, max: 63.0 },
+    12: { min: 63.0, max: 80.0 }
+};
+
+const select_beaufort_el    = document.getElementById('select_beaufort');
+const slider_aws_el         = document.getElementById('slider_aws');
+const slider_min_label_el   = document.getElementById('slider_min_label');
+const slider_max_label_el   = document.getElementById('slider_max_label');
+const slider_aws_readout_el = document.getElementById('slider_aws_readout');
+const live_twa_readout_el   = document.getElementById('live_twa_readout') || document.getElementById('live_awa_readout');
+const wind_samples_tbody_el = document.getElementById('wind_samples_tbody');
+
+function get_tx_id(msg_id) {
+    return (msg_id >>> 0) & TX_ID_MASK;
+}
+
+function set_tx_id(msg_id, tx_id) {
+    return (((msg_id >>> 0) & ~TX_ID_MASK) | ((tx_id >>> 0) & TX_ID_MASK)) >>> 0;
+}
+
+function is_ui_msg_id(msg_id) {
+    return (((msg_id >>> 0) & MSG_ID_UI_FLAG) >>> 0) !== 0;
+}
+
+function clone_ui_state(src) {
+    return {
+        msg_id:     (src.msg_id ?? MSG_ID_UI_FLAG) >>> 0,
+        millis:     (src.millis ?? 0) >>> 0,
+        unix_time:  (src.unix_time ?? 0) >>> 0,
+        wp0_lat:    (src.wp0_lat ?? 0) | 0,
+        wp0_lon:    (src.wp0_lon ?? 0) | 0,
+        wp1_lat:    (src.wp1_lat ?? 0) | 0,
+        wp1_lon:    (src.wp1_lon ?? 0) | 0,
+        wp2_lat:    (src.wp2_lat ?? 0) | 0,
+        wp2_lon:    (src.wp2_lon ?? 0) | 0,
+        wp3_lat:    (src.wp3_lat ?? 0) | 0,
+        wp3_lon:    (src.wp3_lon ?? 0) | 0,
+        wp4_lat:    (src.wp4_lat ?? 0) | 0,
+        wp4_lon:    (src.wp4_lon ?? 0) | 0,
+        wp5_lat:    (src.wp5_lat ?? 0) | 0,
+        wp5_lon:    (src.wp5_lon ?? 0) | 0,
+        secs_start: src.secs_start ?? null,
+        tack_flags: (src.tack_flags ?? 0) >>> 0,
+        twa:        src.twa ?? null,
+        tws:        src.tws ?? null,
+        target_id:  (src.target_id ?? 0) | 0,
+        aliade:     src.aliade ?? null
     };
+}
 
-    const els = {};
+function toggle_theme_menu(event) {
+    event.stopPropagation();
+    theme_menu.classList.toggle('open');
+}
 
-    function cacheDom() {
-        els.utc = document.getElementById('dashUtc');
-        els.start = document.getElementById('dashStart');
-        els.lat = document.getElementById('dashLat');
-        els.lon = document.getElementById('dashLon');
-        els.cog = document.getElementById('dashCog');
-        els.targetSelect = document.getElementById('dashTargetSelect');
-        els.targetMetrics = document.getElementById('dashTargetMetrics');
-        els.windSpd = document.getElementById('dashWindSpd');
-        els.windDir = document.getElementById('dashWindDir');
-        els.sog = document.getElementById('dashSog');
-        els.vmg = document.getElementById('dashVmg');
-        els.heel = document.getElementById('dashHeel');
-        els.trim = document.getElementById('dashTrim');
+document.addEventListener('click', (event) => {
+    if (!theme_menu.contains(event.target)) {
+        theme_menu.classList.remove('open');
+    }
+});
+
+function set_theme(mode) {
+    document.body.className = mode + '_mode';
+    document.querySelectorAll('.theme_btn').forEach(btn => btn.classList.remove('selected'));
+    const active_btn = document.getElementById('btn_' + mode);
+    if (active_btn) active_btn.classList.add('selected');
+    localStorage.setItem('isha_theme', mode);
+    theme_menu.classList.remove('open');
+}
+
+const saved_theme = localStorage.getItem('isha_theme');
+if (saved_theme) {
+    set_theme(saved_theme);
+}
+
+// Control de vistas tipo toggle según fila
+function toggle_view(target_view) {
+    active_view = (active_view === target_view) ? 'main' : target_view;
+    render_view_state();
+}
+
+function render_view_state() {
+    const all_widgets    = document.querySelectorAll('#dashboard_grid .widget_card');
+    const toggle_widgets = document.querySelectorAll('#dashboard_grid .toggle_card');
+    const sub_panels     = document.querySelectorAll('.sub_panel');
+
+    toggle_widgets.forEach(w => w.classList.remove('active'));
+    sub_panels.forEach(p => p.classList.remove('active'));
+    all_widgets.forEach(w => w.classList.remove('hidden'));
+
+    if (active_view === 'main') {
+        return;
     }
 
-    function normalizeDeg(deg) {
-        if (typeof deg !== 'number' || Number.isNaN(deg)) return null;
-        return ((deg % 360) + 360) % 360;
-    }
-
-    function signedAngleDiffDeg(a, b) {
-        let diff = ((a - b + 540) % 360) - 180;
-        return diff;
-    }
-
-    function pad2(n) {
-        return String(Math.floor(Math.abs(n))).padStart(2, '0');
-    }
-
-    function formatUtcHms(totalSeconds) {
-        if (typeof totalSeconds !== 'number' || Number.isNaN(totalSeconds)) {
-            return '--:--:--';
-        }
-        const sec = ((Math.floor(totalSeconds) % 86400) + 86400) % 86400;
-        const h = Math.floor(sec / 3600);
-        const m = Math.floor((sec % 3600) / 60);
-        const s = sec % 60;
-        return `${pad2(h)}:${pad2(m)}:${pad2(s)}`;
-    }
-
-    function formatSignedHms(diffSeconds) {
-        if (typeof diffSeconds !== 'number' || Number.isNaN(diffSeconds)) {
-            return '--:--:--';
-        }
-        const sign = diffSeconds < 0 ? '-' : '';
-        const absSec = Math.floor(Math.abs(diffSeconds));
-        const h = Math.floor(absSec / 3600);
-        const m = Math.floor((absSec % 3600) / 60);
-        const s = absSec % 60;
-        return `${sign}${pad2(h)}:${pad2(m)}:${pad2(s)}`;
-    }
-
-    function formatCoord(deg, isLat) {
-        if (typeof deg !== 'number' || Number.isNaN(deg)) {
-            return isLat ? "--°--.-'N" : "---°--.-'W";
-        }
-        const hemi = isLat ? (deg >= 0 ? 'N' : 'S') : (deg >= 0 ? 'E' : 'W');
-        const absDeg = Math.abs(deg);
-        let d = Math.floor(absDeg);
-        let min = (absDeg - d) * 60;
-        if (min >= 59.95) {
-            min = 0;
-            d += 1;
-        }
-        const degStr = isLat ? String(d).padStart(2, '0') : String(d).padStart(3, '0');
-        const minStr = min.toFixed(1).padStart(4, '0');
-        return `${degStr}°${minStr}'${hemi}`;
-    }
-
-    function formatDeg3(deg) {
-        const norm = normalizeDeg(deg);
-        if (norm === null) return '---°';
-        return `${String(Math.round(norm) % 360).padStart(3, '0')}°`;
-    }
-
-    function formatKnots(val) {
-        if (typeof val !== 'number' || Number.isNaN(val)) return '--.-- kn';
-        return `${val.toFixed(2)} kn`;
-    }
-
-    function formatSignedDeg(val) {
-        if (typeof val !== 'number' || Number.isNaN(val)) return '--°';
-        const rounded = Math.round(val);
-        const sign = rounded > 0 ? '+' : '';
-        return `${sign}${rounded}°`;
-    }
-
-    function computeDistanceAndBearing(lat1, lon1, lat2, lon2) {
-        if ([lat1, lon1, lat2, lon2].some((v) => typeof v !== 'number' || Number.isNaN(v))) {
-            return { bearing: null, distanceM: null, distanceNm: null };
-        }
-        const φ1 = lat1 * DEG_TO_RAD;
-        const φ2 = lat2 * DEG_TO_RAD;
-        const Δφ = (lat2 - lat1) * DEG_TO_RAD;
-        const Δλ = (lon2 - lon1) * DEG_TO_RAD;
-
-        const sinΔφ = Math.sin(Δφ / 2);
-        const sinΔλ = Math.sin(Δλ / 2);
-        const a = sinΔφ * sinΔφ + Math.cos(φ1) * Math.cos(φ2) * sinΔλ * sinΔλ;
-        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        const distanceM = EARTH_RADIUS_M * c;
-        const distanceNm = distanceM / METERS_PER_NM;
-
-        const y = Math.sin(Δλ) * Math.cos(φ2);
-        const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
-        const bearing = normalizeDeg(Math.atan2(y, x) * RAD_TO_DEG);
-
-        return { bearing, distanceM, distanceNm };
-    }
-
-    function computeHeelAndTrim() {
-        let heel = typeof state.roll === 'number' && !Number.isNaN(state.roll) ? state.roll : null;
-        let trim = typeof state.pitch === 'number' && !Number.isNaN(state.pitch) ? state.pitch : null;
-
-        if ((heel === null || trim === null) &&
-            [state.ax, state.ay, state.az].every((v) => typeof v === 'number' && !Number.isNaN(v))) {
-            if (heel === null) {
-                heel = Math.atan2(state.ay, Math.hypot(state.ax, state.az)) * RAD_TO_DEG;
-            }
-            if (trim === null) {
-                trim = Math.atan2(-state.ax, Math.hypot(state.ay, state.az)) * RAD_TO_DEG;
-            }
-        }
-        return { heel, trim };
-    }
-
-    function render() {
-        if (!els.utc) return;
-
-        els.utc.textContent = formatUtcHms(state.utcSeconds);
-
-        let startDiff = null;
-        if (typeof state.startSeconds === 'number' && !Number.isNaN(state.startSeconds)) {
-            if (typeof state.utcSeconds === 'number' && !Number.isNaN(state.utcSeconds)) {
-                startDiff = state.utcSeconds - state.startSeconds;
-            } else {
-                startDiff = state.startSeconds;
-            }
-        }
-        els.start.textContent = formatSignedHms(startDiff);
-        els.start.classList.toggle('dash-value--negative', typeof startDiff === 'number' && startDiff < 0);
-
-        els.lat.textContent = formatCoord(state.lat, true);
-        els.lon.textContent = formatCoord(state.lon, false);
-        els.cog.textContent = formatDeg3(state.cog);
-
-        const wp = state.waypoints[state.targetIndex] || DEFAULT_WAYPOINTS[0];
-        const { bearing, distanceM, distanceNm } = computeDistanceAndBearing(
-            state.lat,
-            state.lon,
-            wp.lat,
-            wp.lon
-        );
-
-        if (bearing === null || distanceNm === null || distanceM === null) {
-            els.targetMetrics.textContent = '---°, --- NM (--- m)';
-        } else {
-            const nmText = distanceNm < 10 ? distanceNm.toFixed(2) : distanceNm.toFixed(1);
-            const mText = Math.round(distanceM);
-            els.targetMetrics.textContent = `${formatDeg3(bearing)}, ${nmText} NM (${mText} m)`;
-        }
-
-        els.windSpd.textContent = typeof state.windSpd === 'number' && !Number.isNaN(state.windSpd)
-            ? `${state.windSpd.toFixed(1)} kn`
-            : '--.- kn';
-        els.windDir.textContent = formatDeg3(state.windDir);
-
-        els.sog.textContent = formatKnots(state.sog);
-
-        let vmg = null;
-        const courseRef = normalizeDeg(state.cog) ?? normalizeDeg(state.heading);
-        if (typeof state.sog === 'number' && !Number.isNaN(state.sog) && courseRef !== null && bearing !== null) {
-            const angleRad = signedAngleDiffDeg(bearing, courseRef) * DEG_TO_RAD;
-            vmg = state.sog * Math.cos(angleRad);
-        }
-        els.vmg.textContent = formatKnots(vmg);
-
-        const { heel, trim } = computeHeelAndTrim();
-        els.heel.textContent = formatSignedDeg(heel);
-        els.trim.textContent = formatSignedDeg(trim);
-    }
-
-    function applyTelemetry(data = {}) {
-        if (typeof data.lat === 'number') state.lat = data.lat;
-        if (typeof data.lon === 'number') state.lon = data.lon;
-        if (typeof data.cog === 'number') state.cog = data.cog;
-        if (typeof data.sog === 'number') state.sog = data.sog;
-        if (typeof data.utcSeconds === 'number') state.utcSeconds = data.utcSeconds;
-        if (typeof data.startSeconds === 'number') state.startSeconds = data.startSeconds;
-        if (typeof data.windSpd === 'number') state.windSpd = data.windSpd;
-        if (typeof data.spd === 'number' && typeof data.windSpd !== 'number') state.windSpd = data.spd;
-        if (typeof data.windDir === 'number') state.windDir = data.windDir;
-        if (typeof data.dir === 'number' && typeof data.windDir !== 'number') state.windDir = data.dir;
-        if (typeof data.heading === 'number') state.heading = data.heading;
-        if (typeof data.yaw === 'number') state.yaw = data.yaw;
-        if (typeof data.pitch === 'number') state.pitch = data.pitch;
-        if (typeof data.roll === 'number') state.roll = data.roll;
-        if (typeof data.ax === 'number') state.ax = data.ax;
-        if (typeof data.ay === 'number') state.ay = data.ay;
-        if (typeof data.az === 'number') state.az = data.az;
-
-        if (Array.isArray(data.wpLat) && data.wpLat.length === 6) {
-            data.wpLat.forEach((latVal, idx) => {
-                if (typeof latVal === 'number') state.waypoints[idx].lat = latVal;
-            });
-        }
-        if (Array.isArray(data.wpLon) && data.wpLon.length === 6) {
-            data.wpLon.forEach((lonVal, idx) => {
-                if (typeof lonVal === 'number') state.waypoints[idx].lon = lonVal;
-            });
-        }
-
-        render();
-    }
-
-    function initTargetSelector() {
-        if (!els.targetSelect) return;
-        els.targetSelect.innerHTML = '';
-        for (let i = 0; i < 6; i += 1) {
-            const opt = document.createElement('option');
-            opt.value = String(i);
-            const wpName = state.waypoints[i]?.name;
-            opt.textContent = wpName ? `Target ${i} (${wpName})` : `Target ${i}`;
-            els.targetSelect.appendChild(opt);
-        }
-        els.targetSelect.value = String(state.targetIndex);
-        els.targetSelect.addEventListener('change', (ev) => {
-            const idx = Number(ev.target.value);
-            if (idx >= 0 && idx <= 5) {
-                state.targetIndex = idx;
-                render();
-            }
+    if (active_view === 'map') {
+        document.getElementById('widget_pos').classList.add('active');
+        document.getElementById('panel_map').classList.add('active');
+        all_widgets.forEach(w => {
+            if (Number(w.dataset.row) >= 2) w.classList.add('hidden');
+        });
+    } else if (active_view === 'wayp') {
+        document.getElementById('widget_wayp').classList.add('active');
+        document.getElementById('panel_wayp').classList.add('active');
+        render_waypoints_panel();
+        all_widgets.forEach(w => {
+            if (Number(w.dataset.row) >= 2) w.classList.add('hidden');
+        });
+    } else if (active_view === 'wind') {
+        document.getElementById('widget_wind').classList.add('active');
+        document.getElementById('panel_wind').classList.add('active');
+        all_widgets.forEach(w => {
+            if (Number(w.dataset.row) >= 3) w.classList.add('hidden');
+        });
+    } else if (active_view === 'time') {
+        document.getElementById('widget_time').classList.add('active');
+        document.getElementById('panel_time').classList.add('active');
+        all_widgets.forEach(w => {
+            if (Number(w.dataset.row) >= 3) w.classList.add('hidden');
         });
     }
+}
 
-    function init() {
-        cacheDom();
+function normalize_deg_0_359(deg) {
+    return ((Math.round(deg) % 360) + 360) % 360;
+}
 
-        if (Array.isArray(window.testDashWaypoints)) {
-            window.testDashWaypoints.forEach((wp, idx) => {
-                if (idx >= 0 && idx < 6 && wp) {
-                    state.waypoints[idx] = {
-                        id: idx,
-                        name: wp.name || DEFAULT_WAYPOINTS[idx].name,
-                        lat: typeof wp.lat === 'number' ? wp.lat : 0,
-                        lon: typeof wp.lon === 'number' ? wp.lon : 0
-                    };
-                }
-            });
+function signed_deg_diff(a_deg, b_deg) {
+    let diff = Math.round(a_deg - b_deg);
+    while (diff > 180) diff -= 360;
+    while (diff < -180) diff += 360;
+    return diff;
+}
+
+// Función unificada de formateo usando nombres de campos C
+function format_line(raw_value, field_name, extra = null) {
+    const key = String(field_name || '').trim().toUpperCase();
+    const sp = '<span class="fmt_space"></span>';
+    const is_valid_num = typeof raw_value === 'number' && isFinite(raw_value);
+
+    const make_line = (label, val_str, unit_str = '', unit_class = 'fmt_unit', space_before_unit = true) => {
+        const lbl_html = label ? `<span class="fmt_lbl">${label}</span>${sp}` : '';
+        const unit_html = unit_str ? `${space_before_unit ? sp : ''}<span class="${unit_class}">${unit_str}</span>` : '';
+        return `${lbl_html}<span class="fmt_val">${val_str}</span>${unit_html}`;
+    };
+
+    if (key === 'STATUS') {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+            return `<span class="fmt_val">Offline</span>`;
         }
+        const tx_num = (pending_ui_state !== null)
+            ? get_tx_id(pending_ui_state.msg_id)
+            : (is_valid_num ? raw_value : client_tx_id);
+        return `<span class="fmt_val">Tx #${tx_num}</span>`;
+    }
 
-        if (typeof window.testDashStartSeconds === 'number') {
-            state.startSeconds = window.testDashStartSeconds;
+    // TWA: muestra TWA <twa>º (o ---º), y si hay AWA de telemetría (extra) añade (diffº)
+    if (key === 'TWA') {
+        if (!is_valid_num) {
+            return make_line('TWA', '---', 'º', 'fmt_deg', false);
         }
+        const twa_deg = normalize_deg_0_359(raw_value / 100);
+        let html = make_line('TWA', String(twa_deg).padStart(3, '0'), 'º', 'fmt_deg', false);
+        if (typeof extra === 'number' && isFinite(extra)) {
+            const awa_deg = normalize_deg_0_359(extra / 100);
+            const diff = signed_deg_diff(awa_deg, twa_deg);
+            const sign = diff > 0 ? '+' : '';
+            html += `${sp}<span class="fmt_unit">(${sign}${diff}º)</span>`;
+        }
+        return html;
+    }
 
-        initTargetSelector();
+    // TWS: muestra TWS <tws> kn (o --.- kn), y si hay AWS de telemetría (extra) añade (diff kn)
+    if (key === 'TWS') {
+        if (!is_valid_num) {
+            return make_line('TWS', '--.-', 'kn');
+        }
+        const tws_kn = raw_value / 100;
+        const tws_str = (Math.round(tws_kn * 10) / 10).toFixed(1);
+        let html = make_line('TWS', tws_str, 'kn');
+        if (typeof extra === 'number' && isFinite(extra)) {
+            const aws_kn = extra / 100;
+            const diff_kn = Number((aws_kn - tws_kn).toFixed(1));
+            const sign = diff_kn > 0 ? '+' : '';
+            html += `${sp}<span class="fmt_unit">(${sign}${diff_kn.toFixed(1)} kn)</span>`;
+        }
+        return html;
+    }
 
-        window.onDashTelemetryUpdate = applyTelemetry;
-        window.dashSetStartSeconds = (sec) => {
-            state.startSeconds = sec;
-            render();
-        };
-
-        if (window.testDashTelemetry) {
-            applyTelemetry(window.testDashTelemetry);
-        } else {
-            render();
+    if (!is_valid_num) {
+        switch (key) {
+            case 'SOG':
+                return make_line('SOG', '--.-', 'kn');
+            case 'VMG':
+                return make_line('VMG', '--.-', 'kn');
+            case 'AWS':
+                return make_line('AWS', '--.-', 'kn');
+            case 'AWA':
+                return make_line('AWA', '---', 'º', 'fmt_deg', false);
+            case 'COG':
+                return make_line('COG', '---', 'º', 'fmt_deg', false);
+            case 'ALIADE':
+                return make_line('BRG', '---', 'º', 'fmt_deg', false);
+            case 'ALIADE_LIVE':
+                return make_line('CMP', '---', 'º', 'fmt_deg', false);
+            case 'ROLL':
+                return make_line('HEEL', '---', 'º', 'fmt_deg', false);
+            case 'PITCH':
+                return make_line('TRIM', '---', 'º', 'fmt_deg', false);
+            case 'HEADING':
+                return make_line('HDG', '---', 'º', 'fmt_deg', false);
+            case 'LAT':
+                return `<span class="fmt_val">-</span><span class="fmt_deg">º</span>${sp}<span class="fmt_val">--.-</span><span class="fmt_unit">'N</span>`;
+            case 'LON':
+                return `<span class="fmt_val">-</span><span class="fmt_deg">º</span>${sp}<span class="fmt_val">--.-</span><span class="fmt_unit">'E</span>`;
+            case 'UNIX_TIME':
+                return make_line('UTC', '--:--:--');
+            case 'SECS_START':
+                return make_line('START', '--:--:--');
+            default:
+                return make_line(key, '--');
         }
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
+    switch (key) {
+        case 'SOG':
+        case 'VMG':
+        case 'AWS': {
+            const knots = raw_value / 100;
+            const rounded = (Math.round(knots * 10) / 10).toFixed(1);
+            const neg = rounded.startsWith('-');
+            const unsigned = neg ? rounded.slice(1) : rounded;
+            const [int_part, dec_part] = unsigned.split('.');
+            const padded = (neg ? '-' : '') + int_part.padStart(2, '0') + (dec_part ? '.' + dec_part : '');
+            return make_line(key, padded, 'kn');
+        }
+        case 'COG':
+        case 'AWA':
+        case 'ALIADE_LIVE':
+        case 'HEADING': {
+            const label_map = { COG: 'COG', AWA: 'AWA', ALIADE_LIVE: 'CMP', HEADING: 'HDG' };
+            const normalized_deg = normalize_deg_0_359(raw_value / 100);
+            return make_line(label_map[key], String(normalized_deg).padStart(3, '0'), 'º', 'fmt_deg', false);
+        }
+        case 'ALIADE': {
+            const normalized_deg = normalize_deg_0_359(raw_value / 100);
+            let base = make_line('BRG', String(normalized_deg).padStart(3, '0'), 'º', 'fmt_deg', false);
+            if (typeof extra === 'number' && isFinite(extra)) {
+                const cog_deg = Math.round(extra / 100);
+                const delta = signed_deg_diff(cog_deg, normalized_deg);
+                const prefix = delta > 0 ? '+' : '';
+                base += `${sp}<span class="fmt_unit">(${prefix}${delta}º)</span>`;
+            }
+            return base;
+        }
+        case 'ROLL': {
+            const deg = Math.round(raw_value / 100);
+            return make_line('HEEL', String(deg), 'º', 'fmt_deg', false);
+        }
+        case 'PITCH': {
+            const deg = Math.round(raw_value / 100);
+            return make_line('TRIM', String(deg), 'º', 'fmt_deg', false);
+        }
+        case 'LAT':
+        case 'LON': {
+            const is_lat = key === 'LAT';
+            const deg = raw_value / 10000000;
+            const hemi = is_lat ? (deg >= 0 ? 'N' : 'S') : (deg >= 0 ? 'E' : 'W');
+            const abs_deg = Math.abs(deg);
+            let whole_deg = Math.floor(abs_deg);
+            let rounded_tenths = Math.round((abs_deg - whole_deg) * 600);
+            if (rounded_tenths >= 600) {
+                rounded_tenths = 0;
+                whole_deg += 1;
+            }
+            const mins_str = String(Math.floor(rounded_tenths / 10)).padStart(2, '0') + '.' + (rounded_tenths % 10);
+            return `<span class="fmt_val">${whole_deg}</span><span class="fmt_deg">º</span>${sp}<span class="fmt_val">${mins_str}</span><span class="fmt_unit">'${hemi}</span>`;
+        }
+        case 'UNIX_TIME': {
+            if (raw_value <= 0) return make_line('UTC', '--:--:--');
+            const d = new Date(raw_value * 1000);
+            const hh = String(d.getUTCHours()).padStart(2, '0');
+            const mm = String(d.getUTCMinutes()).padStart(2, '0');
+            const ss = String(d.getUTCSeconds()).padStart(2, '0');
+            return make_line('UTC', `${hh}:${mm}:${ss}`);
+        }
+        case 'SECS_START': {
+            const sign = raw_value < 0 ? '-' : '+';
+            const abs_secs = Math.floor(Math.abs(raw_value));
+            const hh = String(Math.floor(abs_secs / 3600)).padStart(2, '0');
+            const mm = String(Math.floor((abs_secs % 3600) / 60)).padStart(2, '0');
+            const ss = String(abs_secs % 60).padStart(2, '0');
+            return make_line('START', `${sign}${hh}:${mm}:${ss}`);
+        }
+        default:
+            return make_line(key, String(raw_value));
+    }
+}
+
+function format_target_lines(target_id = 0, wp_name = 'Port', brg_raw = null, dist_nm = null) {
+    const sp = '<span class="fmt_space"></span>';
+    const idx = (typeof target_id === 'number' && isFinite(target_id) && target_id >= 0) ? Math.floor(target_id) : 0;
+    line_target_id_el.innerHTML = `<span class="fmt_lbl">T${idx}</span>${sp}<span class="fmt_val">${wp_name}</span>`;
+
+    const brg_str = (typeof brg_raw === 'number' && isFinite(brg_raw))
+        ? `${String(normalize_deg_0_359(brg_raw / 100)).padStart(3, '0')}º`
+        : '---º';
+
+    let dist_str = '--- m';
+    if (typeof dist_nm === 'number' && isFinite(dist_nm) && dist_nm >= 0) {
+        const km = dist_nm * 1.852;
+        dist_str = km < 1 ? `${Math.round(km * 1000)} m` : `${Number(km.toPrecision(3))} km`;
+    }
+
+    line_target_nav_el.innerHTML = `<span class="fmt_val">${brg_str}</span>${sp}<span class="fmt_unit">/ ${dist_str}</span>`;
+}
+
+// Decodifica struct MsgTelemetry (64 bytes, little-endian)
+function parse_telemetry_binary(buffer) {
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength !== MSG_TELEMETRY_BYTES) {
+        return false;
+    }
+    const view = new DataView(buffer);
+    const msg_id = view.getUint32(0, true);
+
+    if (is_ui_msg_id(msg_id)) {
+        return false;
+    }
+
+    const gps_flags = view.getUint32(28, true);
+    const has_fix = (gps_flags & GPS_FLAG_HAS_FIX) !== 0;
+    const unix_time_raw = view.getUint32(8, true);
+
+    tel_state.msg_id    = msg_id;
+    tel_state.millis    = view.getUint32(4, true);
+    tel_state.unix_time = unix_time_raw > 0 ? unix_time_raw : null;
+    tel_state.lat       = has_fix ? view.getInt32(12, true) : null;
+    tel_state.lon       = has_fix ? view.getInt32(16, true) : null;
+    tel_state.sog       = has_fix ? view.getInt32(20, true) : null;
+    tel_state.cog       = has_fix ? view.getInt32(24, true) : null;
+    tel_state.heading   = view.getInt32(32, true);
+    tel_state.roll      = view.getInt32(36, true);
+    tel_state.pitch     = view.getInt32(40, true);
+    tel_state.awa       = view.getInt32(56, true);
+    tel_state.aws       = view.getInt32(60, true);
+
+    return true;
+}
+
+// Decodifica struct MsgUI (84 bytes, little-endian)
+function parse_ui_binary(buffer) {
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength !== MSG_UI_BYTES) {
+        return false;
+    }
+    const view = new DataView(buffer);
+    const msg_id = view.getUint32(0, true);
+
+    if (!is_ui_msg_id(msg_id)) {
+        return false;
+    }
+
+    const unix_time_raw = view.getUint32(8, true);
+
+    ui_state.msg_id     = msg_id;
+    ui_state.millis     = view.getUint32(4, true);
+    ui_state.unix_time  = unix_time_raw > 0 ? unix_time_raw : null;
+    ui_state.wp0_lat    = view.getInt32(12, true);
+    ui_state.wp0_lon    = view.getInt32(16, true);
+    ui_state.wp1_lat    = view.getInt32(20, true);
+    ui_state.wp1_lon    = view.getInt32(24, true);
+    ui_state.wp2_lat    = view.getInt32(28, true);
+    ui_state.wp2_lon    = view.getInt32(32, true);
+    ui_state.wp3_lat    = view.getInt32(36, true);
+    ui_state.wp3_lon    = view.getInt32(40, true);
+    ui_state.wp4_lat    = view.getInt32(44, true);
+    ui_state.wp4_lon    = view.getInt32(48, true);
+    ui_state.wp5_lat    = view.getInt32(52, true);
+    ui_state.wp5_lon    = view.getInt32(56, true);
+    ui_state.secs_start = view.getInt32(60, true);
+    ui_state.tack_flags = view.getUint32(64, true);
+    ui_state.twa        = view.getInt32(68, true);
+    ui_state.tws        = view.getInt32(72, true);
+    ui_state.target_id  = view.getInt32(76, true);
+    ui_state.aliade     = view.getInt32(80, true);
+
+    return true;
+}
+
+// Codifica struct MsgUI (84 bytes, little-endian) para envío al ESP32
+function encode_ui_binary(state_obj = ui_state) {
+    const buffer = new ArrayBuffer(MSG_UI_BYTES);
+    const view = new DataView(buffer);
+
+    view.setUint32(0,  (state_obj.msg_id | MSG_ID_UI_FLAG) >>> 0, true);
+    view.setUint32(4,  (state_obj.millis ?? 0) >>> 0, true);
+    view.setUint32(8,  (state_obj.unix_time ?? 0) >>> 0, true);
+    view.setInt32(12,  (state_obj.wp0_lat ?? 0) | 0, true);
+    view.setInt32(16,  (state_obj.wp0_lon ?? 0) | 0, true);
+    view.setInt32(20,  (state_obj.wp1_lat ?? 0) | 0, true);
+    view.setInt32(24,  (state_obj.wp1_lon ?? 0) | 0, true);
+    view.setInt32(28,  (state_obj.wp2_lat ?? 0) | 0, true);
+    view.setInt32(32,  (state_obj.wp2_lon ?? 0) | 0, true);
+    view.setInt32(36,  (state_obj.wp3_lat ?? 0) | 0, true);
+    view.setInt32(40,  (state_obj.wp3_lon ?? 0) | 0, true);
+    view.setInt32(44,  (state_obj.wp4_lat ?? 0) | 0, true);
+    view.setInt32(48,  (state_obj.wp4_lon ?? 0) | 0, true);
+    view.setInt32(52,  (state_obj.wp5_lat ?? 0) | 0, true);
+    view.setInt32(56,  (state_obj.wp5_lon ?? 0) | 0, true);
+    view.setInt32(60,  (state_obj.secs_start ?? 0) | 0, true);
+    view.setUint32(64, (state_obj.tack_flags ?? 0) >>> 0, true);
+    view.setInt32(68,  (state_obj.twa ?? 0) | 0, true);
+    view.setInt32(72,  (state_obj.tws ?? 0) | 0, true);
+    view.setInt32(76,  (state_obj.target_id ?? 0) | 0, true);
+    view.setInt32(80,  (state_obj.aliade ?? 0) | 0, true);
+
+    return buffer;
+}
+
+// Procesa una trama binaria de telemetría recibida desde el ESP32
+function CliRecvTel(buffer) {
+    if (!parse_telemetry_binary(buffer)) {
+        return false;
+    }
+
+    const tel_tx_id = get_tx_id(tel_state.msg_id);
+
+    if (pending_ui_state !== null) {
+        const pending_tx_id = get_tx_id(pending_ui_state.msg_id);
+        if (tel_tx_id === pending_tx_id) {
+            client_tx_id = tel_tx_id;
+            pending_ui_state = null;
+        } else if (tel_tx_id !== client_tx_id) {
+            CliSendUI(pending_ui_state, false);
+        }
+    } else if (tel_tx_id !== client_tx_id) {
+        ui_state.msg_id = set_tx_id((ui_state.msg_id | MSG_ID_UI_FLAG) >>> 0, client_tx_id);
+        CliSendUI(ui_state, false);
+    }
+
+    render_dashboard();
+    return true;
+}
+
+// Procesa una trama binaria de estado/comandos de UI recibida desde el ESP32
+function CliRecvUI(buffer) {
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength !== MSG_UI_BYTES) {
+        return false;
+    }
+
+    const view = new DataView(buffer);
+    const incoming_msg_id = view.getUint32(0, true);
+    if (!is_ui_msg_id(incoming_msg_id)) {
+        return false;
+    }
+
+    const incoming_tx_id = get_tx_id(incoming_msg_id);
+
+    if (pending_ui_state !== null) {
+        const pending_tx_id = get_tx_id(pending_ui_state.msg_id);
+        if (incoming_tx_id < pending_tx_id) {
+            return false;
+        }
+        if (incoming_tx_id === pending_tx_id) {
+            pending_ui_state = null;
+        }
+    }
+
+    if (incoming_tx_id === client_tx_id && pending_ui_state === null) {
+        return true;
+    }
+
+    if (!parse_ui_binary(buffer)) {
+        return false;
+    }
+
+    client_tx_id = incoming_tx_id;
+    if (typeof ui_state.target_id === 'number' && isFinite(ui_state.target_id) &&
+        ui_state.target_id >= 0 && ui_state.target_id <= 5) {
+        selected_wp_index = ui_state.target_id;
+    }
+
+    render_dashboard();
+    return true;
+}
+
+// Serializa y envía el estado/comandos de UI del cliente hacia el ESP32
+function CliSendUI(uiState, isNewUserChange = true) {
+    const target_state = uiState || ui_state;
+    const base_tx = isNewUserChange
+        ? ((client_tx_id + 1) & TX_ID_MASK)
+        : get_tx_id(target_state.msg_id);
+
+    target_state.msg_id = set_tx_id((target_state.msg_id | MSG_ID_UI_FLAG) >>> 0, base_tx);
+    target_state.millis = (tel_state.millis ?? target_state.millis ?? 0) >>> 0;
+    target_state.unix_time = (tel_state.unix_time ?? target_state.unix_time ?? 0) >>> 0;
+
+    if (target_state !== ui_state) {
+        Object.assign(ui_state, target_state);
+    }
+
+    if (isNewUserChange) {
+        pending_ui_state = clone_ui_state(ui_state);
+    }
+
+    const payload = encode_ui_binary(ui_state);
+    render_dashboard();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(payload);
+        return true;
+    }
+    return false;
+}
+
+function format_coord_simple(lat_e7, lon_e7) {
+    if (typeof lat_e7 !== 'number' || typeof lon_e7 !== 'number' ||
+        !isFinite(lat_e7) || !isFinite(lon_e7) || (lat_e7 === 0 && lon_e7 === 0)) {
+        return '--.-º --.-';
+    }
+    const lat_deg = (lat_e7 / 10000000).toFixed(5);
+    const lon_deg = (lon_e7 / 10000000).toFixed(5);
+    return `${lat_deg}, ${lon_deg}`;
+}
+
+function get_waypoint_pair(index) {
+    return {
+        lat: ui_state[`wp${index}_lat`] ?? 0,
+        lon: ui_state[`wp${index}_lon`] ?? 0
+    };
+}
+
+function render_waypoints_panel() {
+    const list_el = document.getElementById('wp_list');
+    if (!list_el) return;
+
+    document.querySelectorAll('#panel_wayp .wp_btn').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.wp) === selected_wp_index);
+    });
+
+    let html = '';
+    for (let i = 0; i < 6; i++) {
+        const wp = get_waypoint_pair(i);
+        const sel_cls = (i === selected_wp_index) ? ' class="selected"' : '';
+        html += `<tr${sel_cls} onclick="select_waypoint_slot(${i})">` +
+                `<td>WP${i}</td>` +
+                `<td>${format_coord_simple(wp.lat, wp.lon)}</td>` +
+                `</tr>`;
+    }
+    list_el.innerHTML = html;
+}
+
+function select_waypoint_slot(index) {
+    if (index < 0 || index > 5) return;
+    selected_wp_index = index;
+    ui_state.target_id = index;
+    render_waypoints_panel();
+    render_dashboard();
+    CliSendUI(ui_state, true);
+}
+
+function set_selected_waypoint() {
+    if (typeof tel_state.lat !== 'number' || typeof tel_state.lon !== 'number' ||
+        !isFinite(tel_state.lat) || !isFinite(tel_state.lon)) {
+        return;
+    }
+
+    ui_state[`wp${selected_wp_index}_lat`] = tel_state.lat | 0;
+    ui_state[`wp${selected_wp_index}_lon`] = tel_state.lon | 0;
+    ui_state.target_id = selected_wp_index;
+
+    render_waypoints_panel();
+    render_dashboard();
+    CliSendUI(ui_state, true);
+}
+
+function render_dashboard() {
+    if (line_status_text_el) {
+        line_status_text_el.innerHTML = format_line(client_tx_id, 'STATUS');
+    }
+
+    // Fila 1: Posición (lat, lon) & Target (target_id)
+    line_lat_el.innerHTML = format_line(tel_state.lat, 'LAT');
+    line_lon_el.innerHTML = format_line(tel_state.lon, 'LON');
+    format_target_lines(ui_state.target_id, 'Port', null, null);
+
+    // Fila 2: Viento (TWA/TWS con diferencia respecto a AWA/AWS si hay telemetría) & Tiempo/Salida
+    const effective_unix_time = tel_state.unix_time || ui_state.unix_time || null;
+
+    line_awa_el.innerHTML        = format_line(ui_state.twa, 'TWA', tel_state.awa);
+    line_aws_el.innerHTML        = format_line(ui_state.tws, 'TWS', tel_state.aws);
+    line_unix_time_el.innerHTML  = format_line(effective_unix_time, 'UNIX_TIME');
+    line_secs_start_el.innerHTML = format_line(ui_state.secs_start, 'SECS_START');
+
+    // Fila 3: COG / Alidada fijada (aliade) & Roll / Pitch (mostrados como HEEL / TRIM)
+    line_cog_el.innerHTML    = format_line(tel_state.cog, 'COG');
+    line_aliade_el.innerHTML = format_line(ui_state.aliade, 'ALIADE', tel_state.cog);
+    line_roll_el.innerHTML   = format_line(tel_state.roll, 'ROLL');
+    line_pitch_el.innerHTML  = format_line(tel_state.pitch, 'PITCH');
+
+    // Fila 4: SOG / VMG & Alidada viva del móvil / Heading del barco
+    line_sog_el.innerHTML         = format_line(tel_state.sog, 'SOG');
+    line_vmg_el.innerHTML         = format_line(null, 'VMG');
+    line_aliade_live_el.innerHTML = format_line(live_aliade_deg !== null ? live_aliade_deg * 100 : null, 'ALIADE_LIVE');
+    line_heading_el.innerHTML     = format_line(tel_state.heading, 'HEADING');
+
+    if (active_view === 'wayp') {
+        render_waypoints_panel();
+    }
+}
+
+function update_slider_readout() {
+    const val = parseFloat(slider_aws_el.value);
+    if (!isNaN(val)) {
+        slider_aws_readout_el.innerText = val.toFixed(1) + ' kn';
+    }
+}
+
+function on_beaufort_change() {
+    const force = Number(select_beaufort_el.value);
+    const range = BEAUFORT_RANGES[force] || BEAUFORT_RANGES[4];
+    slider_aws_el.min = String(range.min);
+    slider_aws_el.max = String(range.max);
+    const mid = Number(((range.min + range.max) / 2).toFixed(1));
+    slider_aws_el.value = String(mid);
+    slider_min_label_el.innerText = range.min.toFixed(1) + ' kn';
+    slider_max_label_el.innerText = (force === 12 ? '≥' : '') + range.max.toFixed(1) + ' kn';
+    update_slider_readout();
+}
+
+function update_live_twa_readout() {
+    if (!live_twa_readout_el) return;
+    if (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg)) {
+        const norm = normalize_deg_0_359(live_aliade_deg);
+        live_twa_readout_el.innerText = 'TWA ' + String(norm).padStart(3, '0') + 'º';
     } else {
-        init();
+        live_twa_readout_el.innerText = 'TWA ---º';
     }
-})();
+}
+
+function format_sample_clock() {
+    const unix_time = tel_state.unix_time || ui_state.unix_time;
+    if (typeof unix_time === 'number' && isFinite(unix_time) && unix_time > 0) {
+        const d = new Date(unix_time * 1000);
+        const hh = String(d.getUTCHours()).padStart(2, '0');
+        const mm = String(d.getUTCMinutes()).padStart(2, '0');
+        const ss = String(d.getUTCSeconds()).padStart(2, '0');
+        return `${hh}:${mm}:${ss}`;
+    }
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+}
+
+function render_wind_samples_table() {
+    if (!wind_samples_tbody_el) return;
+    if (!Array.isArray(wind_samples) || wind_samples.length === 0) {
+        wind_samples_tbody_el.innerHTML = '';
+        return;
+    }
+    const rows_html = wind_samples.map((s) => {
+        const twa_str = (typeof s.twa_deg === 'number' && isFinite(s.twa_deg))
+            ? `${String(s.twa_deg).padStart(3, '0')}º`
+            : '---º';
+        const tws_str = (typeof s.tws_kn === 'number' && isFinite(s.tws_kn))
+            ? `${s.tws_kn.toFixed(1)} kn`
+            : '--.- kn';
+        const tack_label = s.tack === 1 ? 'PORT' : (s.tack === 2 ? 'STBD' : 'WIND');
+        return `<tr><td>${s.time_str}</td><td>${twa_str}</td><td>${tws_str}</td><td>${tack_label}</td></tr>`;
+    }).join('');
+    wind_samples_tbody_el.innerHTML = rows_html;
+}
+
+function load_stored_wind_samples() {
+    try {
+        const raw_json = localStorage.getItem(WIND_SAMPLES_STORAGE_KEY);
+        if (raw_json) {
+            const parsed = JSON.parse(raw_json);
+            if (Array.isArray(parsed)) {
+                wind_samples = parsed.slice(0, MAX_WIND_SAMPLES);
+            }
+        }
+    } catch (e) {
+        wind_samples = [];
+    }
+    render_wind_samples_table();
+}
+
+// Toma una muestra de viento en cualquiera de los 3 botones (PORT / WIND / STBD).
+// Solo cuando commit_true_wind === true (botón central WIND) actualiza ui_state.twa / ui_state.tws y envía UI.
+function sample_wind(tack_code = 0, commit_true_wind = false) {
+    const spd_val = parseFloat(slider_aws_el.value);
+    const slider_tws_kn = !isNaN(spd_val) ? spd_val : null;
+    const sensor_twa_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
+        ? normalize_deg_0_359(live_aliade_deg)
+        : null;
+
+    if (commit_true_wind) {
+        if (slider_tws_kn !== null) {
+            ui_state.tws = Math.round(slider_tws_kn * 100);
+        }
+        if (sensor_twa_deg !== null) {
+            ui_state.twa = sensor_twa_deg * 100;
+        }
+    }
+
+    if (tack_code === 1 || tack_code === 2) {
+        ui_state.tack_flags = (ui_state.tack_flags & ~TACK_MASK) | (tack_code & TACK_MASK);
+    }
+
+    const effective_twa_deg = commit_true_wind
+        ? sensor_twa_deg
+        : (typeof ui_state.twa === 'number' && isFinite(ui_state.twa)
+            ? normalize_deg_0_359(ui_state.twa / 100)
+            : sensor_twa_deg);
+
+    const effective_tws_kn = commit_true_wind
+        ? slider_tws_kn
+        : (typeof ui_state.tws === 'number' && isFinite(ui_state.tws)
+            ? Number((ui_state.tws / 100).toFixed(1))
+            : slider_tws_kn);
+
+    const sample_entry = {
+        ts: Date.now(),
+        time_str: format_sample_clock(),
+        twa_deg: effective_twa_deg,
+        tws_kn: effective_tws_kn,
+        tack: tack_code
+    };
+    wind_samples = [sample_entry, ...wind_samples].slice(0, MAX_WIND_SAMPLES);
+    try {
+        localStorage.setItem(WIND_SAMPLES_STORAGE_KEY, JSON.stringify(wind_samples));
+    } catch (e) {}
+    render_wind_samples_table();
+
+    if (commit_true_wind) {
+        CliSendUI(ui_state, true);
+    } else {
+        render_dashboard();
+    }
+}
+
+on_beaufort_change();
+update_live_twa_readout();
+load_stored_wind_samples();
+render_dashboard();
+
+// --- WEBSOCKETS CON EL ESP32 ---
+function connect() {
+    ws = new WebSocket('ws://' + window.location.hostname + ':81/');
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = () => {
+        led.style.background = "#16a34a";
+        led.title = "Online";
+        render_dashboard();
+    };
+
+    ws.onclose = () => {
+        led.style.background = "#dc2626";
+        led.title = "Reconnecting";
+        render_dashboard();
+        setTimeout(connect, 3000);
+    };
+
+    ws.onmessage = (event) => {
+        if (event.data instanceof ArrayBuffer) {
+            if (!CliRecvTel(event.data)) {
+                CliRecvUI(event.data);
+            }
+        }
+    };
+}
+
+connect();
+
+// --- SENSOR DE ORIENTACIÓN DEL MÓVIL (ALIDADA / TWA) ---
+function handle_orientation(event) {
+    let heading = null;
+    if (event.webkitCompassHeading !== undefined) {
+        heading = event.webkitCompassHeading;
+    } else if (event.alpha !== null) {
+        heading = 360 - event.alpha;
+    }
+
+    if (heading !== null && !isNaN(heading)) {
+        const norm = normalize_deg_0_359(heading);
+        live_aliade_deg = norm;
+        line_aliade_live_el.innerHTML = format_line(live_aliade_deg * 100, 'ALIADE_LIVE');
+        update_live_twa_readout();
+    }
+}
+
+if (window.isSecureContext) {
+    if ('ondeviceorientationabsolute' in window) {
+        window.addEventListener('deviceorientationabsolute', handle_orientation, true);
+    } else if (window.DeviceOrientationEvent) {
+        window.addEventListener('deviceorientation', handle_orientation, true);
+    }
+}

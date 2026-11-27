@@ -4,516 +4,107 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ISHA - Tactical Regatta</title>
-    <style>
-        * { box-sizing: border-box; }
-        body { 
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; 
-            margin: 0; 
-            padding: 0; 
-            height: 100vh;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            transition: background 0.2s, color 0.2s;
-        }
-
-        /* TEMAS DE COLOR */
-        body.day-mode {
-            --bg-color: #e2e8f0;
-            --card-bg: #ffffff;
-            --text-color: #0f172a;
-            --text-muted: #475569;
-            --border-color: #cbd5e1;
-            --topbar-bg: #ffffff;
-            --menu-hover: #f1f5f9;
-        }
-        body.night-mode {
-            --bg-color: #000000;
-            --card-bg: #140808;
-            --text-color: #ef4444;
-            --text-muted: #991b1b;
-            --border-color: #450a0a;
-            --topbar-bg: #140808;
-            --menu-hover: #290d0d;
-        }
-        body.dark-mode {
-            --bg-color: #0f172a;
-            --card-bg: #1e293b;
-            --text-color: #f8fafc;
-            --text-muted: #94a3b8;
-            --border-color: #334155;
-            --topbar-bg: #1e293b;
-            --menu-hover: #334155;
-        }
-
-        body {
-            background: var(--bg-color);
-            color: var(--text-color);
-        }
-
-        /* CONTENEDOR PRINCIPAL */
-        main {
-            flex: 1;
-            padding: 12px;
-            overflow-y: auto;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            position: relative;
-        }
-
-        /* BARRA SUPERIOR COMPACTA: ESTADO DE LÍNEA + MENÚ HAMBURGUESA */
-        .status-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            background: var(--topbar-bg);
-            padding: 8px 12px;
-            border-radius: 12px;
-            border: 2px solid var(--border-color);
-            position: relative;
-            z-index: 50;
-            min-height: 46px;
-            flex-shrink: 0;
-        }
-
-        .line-status-box {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            overflow: hidden;
-            flex: 1;
-        }
-
-        .led { 
-            width: 12px; 
-            height: 12px; 
-            min-width: 12px;
-            background: #dc2626; 
-            border-radius: 50%; 
-            display: inline-block; 
-            box-shadow: 0 0 6px rgba(0, 0, 0, 0.25);
-        }
-
-        .line-status-text {
-            font-size: 13px;
-            font-weight: 800;
-            letter-spacing: 0.2px;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            font-variant-numeric: tabular-nums;
-        }
-
-        .hamburger-btn {
-            background: var(--bg-color);
-            color: var(--text-color);
-            border: 1px solid var(--border-color);
-            border-radius: 8px;
-            width: 38px;
-            height: 34px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 4px;
-            cursor: pointer;
-            padding: 0;
-            flex-shrink: 0;
-        }
-        .hamburger-btn:hover {
-            background: var(--menu-hover);
-        }
-        .hamburger-line {
-            width: 18px;
-            height: 2.5px;
-            background: var(--text-color);
-            border-radius: 2px;
-        }
-
-        /* MENÚ DESPLEGABLE DE MODO / TEMA */
-        .theme-menu {
-            display: none;
-            position: absolute;
-            top: calc(100% + 8px);
-            right: 0;
-            width: 240px;
-            background: var(--card-bg);
-            border: 2px solid var(--border-color);
-            border-radius: 14px;
-            box-shadow: 0 12px 28px rgba(0,0,0,0.35);
-            padding: 12px;
-            flex-direction: column;
-            gap: 8px;
-            z-index: 100;
-        }
-        .theme-menu.open {
-            display: flex;
-        }
-        .menu-header {
-            font-size: 11px;
-            font-weight: 800;
-            text-transform: uppercase;
-            color: #0284c7;
-            letter-spacing: 1px;
-            padding: 2px 4px;
-        }
-        .theme-row {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 6px;
-        }
-        .theme-btn {
-            background: var(--bg-color);
-            color: var(--text-color);
-            border: 1px solid var(--border-color);
-            padding: 10px 4px;
-            border-radius: 8px;
-            font-size: 13px;
-            font-weight: 700;
-            cursor: pointer;
-            text-align: center;
-        }
-        .theme-btn.selected {
-            border: 2px solid #0284c7;
-        }
-
-        /* GRID DE WIDGETS (4 FILAS X 2 COLUMNAS CON ALTURA FIJA POR FILA) */
-        .dashboard-grid {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            grid-auto-rows: 80px;
-            gap: 10px;
-            flex-shrink: 0;
-        }
-
-        .widget-card { 
-            background: var(--card-bg); 
-            color: var(--text-color);
-            padding: 10px 12px; 
-            border-radius: 12px; 
-            border: 2px solid var(--border-color);
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            gap: 4px;
-            height: 80px;
-            min-height: 80px;
-            max-height: 80px;
-            transition: background 0.15s, color 0.15s, border-color 0.15s;
-            user-select: none;
-        }
-
-        .widget-card.toggle-card {
-            cursor: pointer;
-        }
-        .widget-card.toggle-card:hover {
-            background: var(--menu-hover);
-        }
-        .widget-card.toggle-card.active {
-            background: #0284c7;
-            color: #ffffff;
-            border-color: #0284c7;
-        }
-
-        .widget-line {
-            font-size: 18px;
-            font-weight: 800;
-            line-height: 1.15;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            font-variant-numeric: tabular-nums;
-        }
-
-        .widget-line.secondary {
-            font-size: 18px;
-            font-weight: 800;
-        }
-
-        /* TIPOGRAFÍA DE FORMATEO */
-        .fmt-lbl {
-            font-weight: 700;
-            font-size: 0.78em;
-            color: var(--text-muted);
-            letter-spacing: 0.3px;
-        }
-        .fmt-val {
-            font-weight: 800;
-        }
-        .fmt-deg {
-            font-weight: 800;
-        }
-        .fmt-unit {
-            font-weight: 600;
-            font-size: 0.78em;
-            color: var(--text-muted);
-        }
-        .fmt-space {
-            display: inline-block;
-            width: 0.25em;
-        }
-
-        .widget-card.toggle-card.active .fmt-lbl,
-        .widget-card.toggle-card.active .fmt-unit,
-        .widget-card.toggle-card.active .fmt-deg {
-            color: rgba(255, 255, 255, 0.9);
-        }
-
-        .hidden {
-            display: none !important;
-        }
-
-        /* PANELES DE VISTAS SECUNDARIAS */
-        .sub-panel {
-            display: none;
-            flex: 1;
-            min-height: 180px;
-            background: var(--card-bg);
-            border: 2px solid var(--border-color);
-            border-radius: 12px;
-            padding: 16px 20px;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-            text-align: center;
-            gap: 12px;
-        }
-        .sub-panel.active {
-            display: flex;
-        }
-        .sub-panel h2 {
-            margin: 0;
-            font-size: 20px;
-            color: var(--text-color);
-        }
-        .sub-panel p {
-            margin: 0;
-            font-size: 14px;
-            color: var(--text-muted);
-        }
-
-        /* PANEL DE MUESTRA DE VIENTO APARENTE */
-        #panel-wind.sub-panel {
-            justify-content: flex-start;
-            align-items: stretch;
-            text-align: left;
-            padding: 12px;
-            gap: 10px;
-            overflow: hidden;
-        }
-        .wind-form {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            width: 100%;
-            flex-shrink: 0;
-        }
-        .wind-row-top {
-            display: grid;
-            grid-template-columns: 74px 1fr;
-            gap: 8px;
-            align-items: stretch;
-        }
-        .wind-row-top select {
-            background: var(--bg-color);
-            color: var(--text-color);
-            border: 2px solid var(--border-color);
-            border-radius: 8px;
-            padding: 7px 6px;
-            font-size: 15px;
-            font-weight: 800;
-            width: 74px;
-            height: 100%;
-        }
-        .slider-box {
-            background: var(--bg-color);
-            border: 2px solid var(--border-color);
-            border-radius: 8px;
-            padding: 6px 10px;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            gap: 4px;
-            height: 100%;
-        }
-        .slider-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            font-size: 14px;
-            font-weight: 800;
-            font-variant-numeric: tabular-nums;
-        }
-        .slider-bounds {
-            display: flex;
-            justify-content: space-between;
-            font-size: 12px;
-            font-weight: 700;
-            color: var(--text-muted);
-            font-variant-numeric: tabular-nums;
-        }
-        .wind-slider {
-            width: 100%;
-            accent-color: #0284c7;
-            cursor: pointer;
-            margin: 0;
-        }
-        .dir-readout {
-            background: var(--bg-color);
-            border: 2px solid var(--border-color);
-            border-radius: 8px;
-            padding: 7px 10px;
-            font-size: 16px;
-            font-weight: 800;
-            text-align: center;
-            font-variant-numeric: tabular-nums;
-        }
-        .tack-actions {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-        }
-        .btn-tack {
-            border: none;
-            border-radius: 8px;
-            padding: 11px 8px;
-            font-size: 14px;
-            font-weight: 800;
-            cursor: pointer;
-            text-transform: uppercase;
-            color: #ffffff;
-        }
-        .btn-port {
-            background: #dc2626;
-        }
-        .btn-stbd {
-            background: #16a34a;
-        }
-        .samples-table-wrap {
-            flex: 1;
-            min-height: 90px;
-            overflow-y: auto;
-            border: 2px solid var(--border-color);
-            border-radius: 8px;
-            background: var(--bg-color);
-        }
-        .samples-table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 13px;
-            font-weight: 700;
-            font-variant-numeric: tabular-nums;
-        }
-        .samples-table th {
-            position: sticky;
-            top: 0;
-            background: var(--card-bg);
-            color: var(--text-muted);
-            font-size: 11px;
-            font-weight: 800;
-            text-transform: uppercase;
-            padding: 6px 8px;
-            border-bottom: 2px solid var(--border-color);
-            text-align: left;
-        }
-        .samples-table td {
-            padding: 6px 8px;
-            border-bottom: 1px solid var(--border-color);
-            white-space: nowrap;
-        }
-        .samples-table tr:last-child td {
-            border-bottom: none;
-        }
-    </style>
+    <link rel="stylesheet" href="styles.css">
 </head>
-<body class="day-mode">
+<body class="day_mode">
 
     <main>
         <!-- CABECERA COMPACTA: ESTADO DE LÍNEA + MENÚ HAMBURGUESA -->
-        <div class="status-header">
-            <div class="line-status-box">
+        <div class="status_header">
+            <div class="line_status_box">
                 <span id="led" class="led" title="Disconnected"></span>
-                <span id="line-status-text" class="line-status-text">LINE: NOT SET</span>
+                <span id="line_status_text" class="line_status_text">LINE: NOT SET</span>
             </div>
-            <button id="btn-hamburger" class="hamburger-btn" onclick="toggleThemeMenu(event)" aria-label="Display Mode Menu" title="Display Mode">
-                <span class="hamburger-line"></span>
-                <span class="hamburger-line"></span>
-                <span class="hamburger-line"></span>
+            <button id="btn_hamburger" class="hamburger_btn" onclick="toggle_theme_menu(event)" aria-label="Display Mode Menu" title="Display Mode">
+                <span class="hamburger_line"></span>
+                <span class="hamburger_line"></span>
+                <span class="hamburger_line"></span>
             </button>
 
             <!-- MENÚ DESPLEGABLE DE MODO (DAY / NIGHT / DARK) -->
-            <div id="theme-menu" class="theme-menu">
-                <div class="menu-header">DISPLAY MODE</div>
-                <div class="theme-row">
-                    <button id="btn-day" class="theme-btn selected" onclick="setTheme('day')">☀️ Day</button>
-                    <button id="btn-night" class="theme-btn" onclick="setTheme('night')">🌙 Night</button>
-                    <button id="btn-dark" class="theme-btn" onclick="setTheme('dark')">💻 Dark</button>
+            <div id="theme_menu" class="theme_menu">
+                <div class="menu_header">DISPLAY MODE</div>
+                <div class="theme_row">
+                    <button id="btn_day" class="theme_btn selected" onclick="set_theme('day')">☀️ Day</button>
+                    <button id="btn_night" class="theme_btn" onclick="set_theme('night')">🌙 Night</button>
+                    <button id="btn_dark" class="theme_btn" onclick="set_theme('dark')">💻 Dark</button>
                 </div>
             </div>
         </div>
 
         <!-- REJILLA PRINCIPAL: 4 FILAS X 2 COLUMNAS -->
-        <div id="dashboard-grid" class="dashboard-grid">
-            <!-- FILA 1 -->
-            <div id="widget-pos" class="widget-card toggle-card" data-row="1" onclick="toggleView('map')">
-                <div id="line-lat" class="widget-line"></div>
-                <div id="line-lon" class="widget-line secondary"></div>
+        <div id="dashboard_grid" class="dashboard_grid">
+            <!-- FILA 1: POSICIÓN (lat/lon) & TARGET (target_id / wpX_lat, wpX_lon) -->
+            <div id="widget_pos" class="widget_card toggle_card" data-row="1" onclick="toggle_view('map')">
+                <div id="line_lat" class="widget_line"></div>
+                <div id="line_lon" class="widget_line secondary"></div>
             </div>
-            <div id="widget-wayp" class="widget-card toggle-card" data-row="1" onclick="toggleView('wayp')">
-                <div id="line-wayp-name" class="widget-line"></div>
-                <div id="line-wayp-nav" class="widget-line secondary"></div>
-            </div>
-
-            <!-- FILA 2 -->
-            <div id="widget-wind" class="widget-card toggle-card" data-row="2" onclick="toggleView('wind')">
-                <div id="line-wind-dir" class="widget-line"></div>
-                <div id="line-wind-spd" class="widget-line secondary"></div>
-            </div>
-            <div id="widget-time" class="widget-card toggle-card" data-row="2" onclick="toggleView('time')">
-                <div id="line-clock" class="widget-line"></div>
-                <div id="line-start" class="widget-line secondary"></div>
+            <div id="widget_wayp" class="widget_card toggle_card" data-row="1" onclick="toggle_view('wayp')">
+                <div id="line_target_id" class="widget_line"></div>
+                <div id="line_target_nav" class="widget_line secondary"></div>
             </div>
 
-            <!-- FILA 3 -->
-            <div id="widget-nav" class="widget-card" data-row="3">
-                <div id="line-cog" class="widget-line"></div>
-                <div id="line-brg" class="widget-line secondary"></div>
+            <!-- FILA 2: VIENTO (awa/aws) & TIEMPO/SALIDA (unix_time/secs_start) -->
+            <div id="widget_wind" class="widget_card toggle_card" data-row="2" onclick="toggle_view('wind')">
+                <div id="line_awa" class="widget_line"></div>
+                <div id="line_aws" class="widget_line secondary"></div>
             </div>
-            <div id="widget-att" class="widget-card" data-row="3">
-                <div id="line-roll" class="widget-line"></div>
-                <div id="line-pitch" class="widget-line secondary"></div>
+            <div id="widget_time" class="widget_card toggle_card" data-row="2" onclick="toggle_view('time')">
+                <div id="line_unix_time" class="widget_line"></div>
+                <div id="line_secs_start" class="widget_line secondary"></div>
             </div>
 
-            <!-- FILA 4 -->
-            <div id="widget-spd" class="widget-card" data-row="4">
-                <div id="line-sog" class="widget-line"></div>
-                <div id="line-vmg" class="widget-line secondary"></div>
+            <!-- FILA 3: RUMBO/ALIDADA (cog/aliade) & ACTITUD (roll/pitch) -->
+            <div id="widget_nav" class="widget_card" data-row="3">
+                <div id="line_cog" class="widget_line"></div>
+                <div id="line_aliade" class="widget_line secondary"></div>
             </div>
-            <div id="widget-hdg" class="widget-card" data-row="4">
-                <div id="line-compass" class="widget-line"></div>
-                <div id="line-heading" class="widget-line secondary"></div>
+            <div id="widget_att" class="widget_card" data-row="3">
+                <div id="line_roll" class="widget_line"></div>
+                <div id="line_pitch" class="widget_line secondary"></div>
+            </div>
+
+            <!-- FILA 4: VELOCIDAD (sog/vmg) & PROA (aliade_live/heading) -->
+            <div id="widget_spd" class="widget_card" data-row="4">
+                <div id="line_sog" class="widget_line"></div>
+                <div id="line_vmg" class="widget_line secondary"></div>
+            </div>
+            <div id="widget_hdg" class="widget_card" data-row="4">
+                <div id="line_aliade_live" class="widget_line"></div>
+                <div id="line_heading" class="widget_line secondary"></div>
             </div>
         </div>
 
         <!-- PANEL 1: MAPA (OCULTA FILAS 2 EN ADELANTE) -->
-        <div id="panel-map" class="sub-panel">
+        <div id="panel_map" class="sub_panel">
             <h2>Map &amp; Laylines</h2>
             <p>Tactical plotter &amp; layline projections view.</p>
         </div>
 
-        <!-- PANEL 2: WAYPOINTS (OCULTA FILAS 2 EN ADELANTE) -->
-        <div id="panel-wayp" class="sub-panel">
-            <h2>Waypoints</h2>
-            <p>Active mark selection, DTW, BTW &amp; ETA.</p>
+        <!-- PANEL 2: WAYPOINTS -->
+        <div id="panel_wayp" class="sub_panel">
+            <div class="wp_bar">
+                <button type="button" class="theme_btn wp_btn active" data-wp="0" onclick="select_waypoint_slot(0)">0</button>
+                <button type="button" class="theme_btn wp_btn" data-wp="1" onclick="select_waypoint_slot(1)">1</button>
+                <button type="button" class="theme_btn wp_btn" data-wp="2" onclick="select_waypoint_slot(2)">2</button>
+                <button type="button" class="theme_btn wp_btn" data-wp="3" onclick="select_waypoint_slot(3)">3</button>
+                <button type="button" class="theme_btn wp_btn" data-wp="4" onclick="select_waypoint_slot(4)">4</button>
+                <button type="button" class="theme_btn wp_btn" data-wp="5" onclick="select_waypoint_slot(5)">5</button>
+                <button type="button" class="btn_tack btn_set" onclick="set_selected_waypoint()">Set</button>
+            </div>
+            <div class="samples_table_wrap">
+                <table class="samples_table">
+                    <tbody id="wp_list"></tbody>
+                </table>
+            </div>
         </div>
-
-        <!-- PANEL 3: MUESTRA DE VIENTO APARENTE (OCULTA FILAS 3 EN ADELANTE) -->
-        <div id="panel-wind" class="sub-panel">
-            <div class="wind-form">
-                <div class="wind-row-top">
-                    <select id="select-beaufort" aria-label="Beaufort" onchange="onBeaufortChange()">
+        
+        <!-- PANEL 3: MUESTRA DE VIENTO REAL / APARENTE (OCULTA FILAS 3 EN ADELANTE) -->
+        <div id="panel_wind" class="sub_panel">
+            <div class="wind_form">
+                <div class="wind_row_top">
+                    <div id="live_twa_readout" class="dir_readout">TWA ---º</div>
+                    <select id="select_beaufort" aria-label="Beaufort" onchange="on_beaufort_change()">
                         <option value="1">F1</option>
                         <option value="2">F2</option>
                         <option value="3">F3</option>
@@ -527,614 +118,45 @@
                         <option value="11">F11</option>
                         <option value="12">F12</option>
                     </select>
-                    <div class="slider-box">
-                        <div class="slider-header">
-                            <span id="slider-spd-readout">13.5 kn</span>
+                    <div class="slider_box">
+                        <div class="slider_header">
+                            <span id="slider_aws_readout">13.5 kn</span>
                         </div>
-                        <input type="range" id="slider-wind-spd" class="wind-slider" min="11" max="16" step="0.1" value="13.5" oninput="onWindSliderInput()">
-                        <div class="slider-bounds">
-                            <span id="slider-min-label">11.0 kn</span>
-                            <span id="slider-max-label">16.0 kn</span>
+                        <input type="range" id="slider_aws" class="wind_slider" min="11" max="16" step="0.1" value="13.5" oninput="on_wind_slider_input()">
+                        <div class="slider_bounds">
+                            <span id="slider_min_label">11.0 kn</span>
+                            <span id="slider_max_label">16.0 kn</span>
                         </div>
                     </div>
                 </div>
-                <div id="live-wind-dir-readout" class="dir-readout">AWA ---º</div>
-                <div class="tack-actions">
-                    <button class="btn-tack btn-port" onclick="sampleApparentWind(1)">PORT</button>
-                    <button class="btn-tack btn-stbd" onclick="sampleApparentWind(2)">STBD</button>
+                <div class="tack_actions">
+                    <button class="btn_tack btn_port" onclick="sample_wind(1, false)">PORT</button>
+                    <button class="btn_tack btn_wind" onclick="sample_wind(0, true)">WIND</button>
+                    <button class="btn_tack btn_stbd" onclick="sample_wind(2, false)">STBD</button>
                 </div>
             </div>
-            <div class="samples-table-wrap">
-                <table class="samples-table">
+            <div class="samples_table_wrap">
+                <table class="samples_table">
                     <thead>
                         <tr>
                             <th>Time</th>
-                            <th>AWA</th>
-                            <th>AWS</th>
+                            <th>TWA</th>
+                            <th>TWS</th>
                             <th>Tack</th>
                         </tr>
                     </thead>
-                    <tbody id="wind-samples-tbody"></tbody>
+                    <tbody id="wind_samples_tbody"></tbody>
                 </table>
             </div>
         </div>
 
         <!-- PANEL 4: GESTIÓN DE SALIDA (OCULTA FILAS 3 EN ADELANTE, MANTIENE FILAS 1 Y 2) -->
-        <div id="panel-time" class="sub-panel">
+        <div id="panel_time" class="sub_panel">
             <h2>Start Management</h2>
             <p>Start timer countdown, sync &amp; line bias controls.</p>
         </div>
     </main>
 
-    <script>
-        let ws;
-        let activeView = 'main'; // 'main' | 'map' | 'wayp' | 'wind' | 'time'
-        let lastCogRaw = null;
-        let currentPhoneHeading = null;
-        let lockedBearing = null;
-        let manualWindDirRaw = null;
-        let manualWindSpdRaw = null;
-        let lastUnixTime = null;
-        let windSamples = [];
-        const MAX_WIND_SAMPLES = 20;
-        const WIND_SAMPLES_STORAGE_KEY = 'isha_wind_samples_v1';
-
-        const MSG_TELEMETRY_BYTES = 64;
-        const MSG_TYPE_TELEMETRY = 0;
-        const GPS_FLAG_HAS_FIX = 1 << 0;
-
-        const themeMenu = document.getElementById('theme-menu');
-        const led = document.getElementById('led');
-        const lineStatusTextEl = document.getElementById('line-status-text');
-
-        // Referencias de líneas de widgets
-        const lineLatEl = document.getElementById('line-lat');
-        const lineLonEl = document.getElementById('line-lon');
-        const lineWaypNameEl = document.getElementById('line-wayp-name');
-        const lineWaypNavEl = document.getElementById('line-wayp-nav');
-        const lineWindDirEl = document.getElementById('line-wind-dir');
-        const lineWindSpdEl = document.getElementById('line-wind-spd');
-        const lineClockEl = document.getElementById('line-clock');
-        const lineStartEl = document.getElementById('line-start');
-        const lineCogEl = document.getElementById('line-cog');
-        const lineBrgEl = document.getElementById('line-brg');
-        const lineRollEl = document.getElementById('line-roll');
-        const linePitchEl = document.getElementById('line-pitch');
-        const lineSogEl = document.getElementById('line-sog');
-        const lineVmgEl = document.getElementById('line-vmg');
-        const lineCompassEl = document.getElementById('line-compass');
-        const lineHeadingEl = document.getElementById('line-heading');
-
-        const BEAUFORT_RANGES = {
-            1:  { min: 0.0,  max: 4.0 },
-            2:  { min: 4.0,  max: 7.0 },
-            3:  { min: 7.0,  max: 11.0 },
-            4:  { min: 11.0, max: 16.0 },
-            5:  { min: 16.0, max: 21.0 },
-            6:  { min: 21.0, max: 27.0 },
-            7:  { min: 27.0, max: 33.0 },
-            8:  { min: 33.0, max: 40.0 },
-            9:  { min: 40.0, max: 47.0 },
-            10: { min: 47.0, max: 55.0 },
-            11: { min: 55.0, max: 63.0 },
-            12: { min: 63.0, max: 80.0 }
-        };
-
-        const selectBeaufortEl = document.getElementById('select-beaufort');
-        const sliderWindSpdEl = document.getElementById('slider-wind-spd');
-        const sliderMinLabelEl = document.getElementById('slider-min-label');
-        const sliderMaxLabelEl = document.getElementById('slider-max-label');
-        const sliderSpdReadoutEl = document.getElementById('slider-spd-readout');
-        const liveWindDirReadoutEl = document.getElementById('live-wind-dir-readout');
-
-        function toggleThemeMenu(event) {
-            event.stopPropagation();
-            themeMenu.classList.toggle('open');
-        }
-
-        document.addEventListener('click', (event) => {
-            if (!themeMenu.contains(event.target)) {
-                themeMenu.classList.remove('open');
-            }
-        });
-
-        function setTheme(mode) {
-            document.body.className = mode + '-mode';
-            document.querySelectorAll('.theme-btn').forEach(btn => btn.classList.remove('selected'));
-            document.getElementById('btn-' + mode).classList.add('selected');
-            localStorage.setItem('isha_theme', mode);
-            themeMenu.classList.remove('open');
-        }
-
-        const savedTheme = localStorage.getItem('isha_theme');
-        if (savedTheme) {
-            setTheme(savedTheme);
-        }
-
-        // Control de vistas tipo toggle según fila
-        function toggleView(targetView) {
-            if (activeView === targetView) {
-                activeView = 'main';
-            } else {
-                activeView = targetView;
-            }
-            renderViewState();
-        }
-
-        function renderViewState() {
-            const allWidgets = document.querySelectorAll('#dashboard-grid .widget-card');
-            const toggleWidgets = document.querySelectorAll('#dashboard-grid .toggle-card');
-            const subPanels = document.querySelectorAll('.sub-panel');
-
-            toggleWidgets.forEach(w => w.classList.remove('active'));
-            subPanels.forEach(p => p.classList.remove('active'));
-            allWidgets.forEach(w => w.classList.remove('hidden'));
-
-            if (activeView === 'main') {
-                return;
-            }
-
-            if (activeView === 'map') {
-                document.getElementById('widget-pos').classList.add('active');
-                document.getElementById('panel-map').classList.add('active');
-                allWidgets.forEach(w => {
-                    if (Number(w.dataset.row) >= 2) w.classList.add('hidden');
-                });
-            } else if (activeView === 'wayp') {
-                document.getElementById('widget-wayp').classList.add('active');
-                document.getElementById('panel-wayp').classList.add('active');
-                allWidgets.forEach(w => {
-                    if (Number(w.dataset.row) >= 2) w.classList.add('hidden');
-                });
-            } else if (activeView === 'wind') {
-                document.getElementById('widget-wind').classList.add('active');
-                document.getElementById('panel-wind').classList.add('active');
-                allWidgets.forEach(w => {
-                    if (Number(w.dataset.row) >= 3) w.classList.add('hidden');
-                });
-            } else if (activeView === 'time') {
-                document.getElementById('widget-time').classList.add('active');
-                document.getElementById('panel-time').classList.add('active');
-                allWidgets.forEach(w => {
-                    if (Number(w.dataset.row) >= 3) w.classList.add('hidden');
-                });
-            }
-        }
-
-        // Función unificada de formateo: devuelve la línea completa (etiqueta + valor + unidad)
-        function formatLine(rawValue, metric, extra = null) {
-            const key = String(metric || '').trim().toUpperCase();
-            const sp = '<span class="fmt-space"></span>';
-            const isValidNum = typeof rawValue === 'number' && isFinite(rawValue);
-
-            const makeLine = (label, valStr, unitStr = '', unitClass = 'fmt-unit', spaceBeforeUnit = true) => {
-                const lblHtml = label ? `<span class="fmt-lbl">${label}</span>${sp}` : '';
-                const unitHtml = unitStr ? `${spaceBeforeUnit ? sp : ''}<span class="${unitClass}">${unitStr}</span>` : '';
-                return `${lblHtml}<span class="fmt-val">${valStr}</span>${unitHtml}`;
-            };
-
-            if (!isValidNum) {
-                switch (key) {
-                    case 'SOG':
-                        return makeLine('SOG', '--.-', 'kn');
-                    case 'VMG':
-                        return makeLine('VMG', '--.-', 'kn');
-                    case 'WIND_SPD':
-                        return makeLine('AWS', '--.-', 'kn');
-                    case 'WIND_DIR':
-                        return makeLine('AWA', '---', 'º', 'fmt-deg', false);
-                    case 'COG':
-                        return makeLine('COG', '---', 'º', 'fmt-deg', false);
-                    case 'BRG':
-                        return makeLine('BRG', '---', 'º', 'fmt-deg', false);
-                    case 'ROLL':
-                        return makeLine('ROLL', '---', 'º', 'fmt-deg', false);
-                    case 'PITCH':
-                        return makeLine('PITCH', '---', 'º', 'fmt-deg', false);
-                    case 'COMPASS':
-                        return makeLine('CMP', '---', 'º', 'fmt-deg', false);
-                    case 'HEADING':
-                        return makeLine('HDG', '---', 'º', 'fmt-deg', false);
-                    case 'LAT':
-                        return `<span class="fmt-val">-</span><span class="fmt-deg">º</span>${sp}<span class="fmt-val">--.-</span><span class="fmt-unit">'N</span>`;
-                    case 'LON':
-                        return `<span class="fmt-val">-</span><span class="fmt-deg">º</span>${sp}<span class="fmt-val">--.-</span><span class="fmt-unit">'E</span>`;
-                    case 'UNIX_TIME':
-                        return makeLine('UTC', '--:--:--');
-                    case 'START':
-                        return makeLine('START', '--:--:--');
-                    default:
-                        return makeLine(key, '--');
-                }
-            }
-
-            switch (key) {
-                case 'SOG':
-                case 'VMG':
-                case 'WIND_SPD': {
-                    const labelMap = { SOG: 'SOG', VMG: 'VMG', WIND_SPD: 'AWS' };
-                    const knots = rawValue / 100;
-                    const rounded = (Math.round(knots * 10) / 10).toFixed(1);
-                    const neg = rounded.startsWith('-');
-                    const unsigned = neg ? rounded.slice(1) : rounded;
-                    const [intPart, decPart] = unsigned.split('.');
-                    const padded = (neg ? '-' : '') + intPart.padStart(2, '0') + (decPart ? '.' + decPart : '');
-                    return makeLine(labelMap[key], padded, 'kn');
-                }
-                case 'COG':
-                case 'WIND_DIR':
-                case 'COMPASS':
-                case 'HEADING': {
-                    const labelMap = { COG: 'COG', WIND_DIR: 'AWA', COMPASS: 'CMP', HEADING: 'HDG' };
-                    const deg = Math.round(rawValue / 100);
-                    const normalizedDeg = ((deg % 360) + 360) % 360;
-                    return makeLine(labelMap[key], String(normalizedDeg).padStart(3, '0'), 'º', 'fmt-deg', false);
-                }
-                case 'BRG': {
-                    const deg = Math.round(rawValue / 100);
-                    const normalizedDeg = ((deg % 360) + 360) % 360;
-                    let base = makeLine('BRG', String(normalizedDeg).padStart(3, '0'), 'º', 'fmt-deg', false);
-                    if (typeof extra === 'number' && isFinite(extra)) {
-                        const cogDeg = Math.round(extra / 100);
-                        let delta = Math.round(cogDeg - normalizedDeg);
-                        while (delta > 180) delta -= 360;
-                        while (delta < -180) delta += 360;
-                        const prefix = delta > 0 ? '+' : '';
-                        base += `${sp}<span class="fmt-unit">(${prefix}${delta}º)</span>`;
-                    }
-                    return base;
-                }
-                case 'ROLL':
-                case 'PITCH': {
-                    const deg = Math.round(rawValue / 100);
-                    return makeLine(key, String(deg), 'º', 'fmt-deg', false);
-                }
-                case 'LAT':
-                case 'LON': {
-                    const isLat = key === 'LAT';
-                    const deg = rawValue / 10000000;
-                    const hemi = isLat ? (deg >= 0 ? 'N' : 'S') : (deg >= 0 ? 'E' : 'W');
-                    const absDeg = Math.abs(deg);
-                    let wholeDeg = Math.floor(absDeg);
-                    let roundedTenths = Math.round((absDeg - wholeDeg) * 600);
-                    if (roundedTenths >= 600) {
-                        roundedTenths = 0;
-                        wholeDeg += 1;
-                    }
-                    const minsStr = String(Math.floor(roundedTenths / 10)).padStart(2, '0') + '.' + (roundedTenths % 10);
-                    return `<span class="fmt-val">${wholeDeg}</span><span class="fmt-deg">º</span>${sp}<span class="fmt-val">${minsStr}</span><span class="fmt-unit">'${hemi}</span>`;
-                }
-                case 'UNIX_TIME': {
-                    if (rawValue <= 0) return makeLine('UTC', '--:--:--');
-                    const d = new Date(rawValue * 1000);
-                    const hh = String(d.getUTCHours()).padStart(2, '0');
-                    const mm = String(d.getUTCMinutes()).padStart(2, '0');
-                    const ss = String(d.getUTCSeconds()).padStart(2, '0');
-                    return makeLine('UTC', `${hh}:${mm}:${ss}`);
-                }
-                case 'START': {
-                    const sign = rawValue < 0 ? '-' : '+';
-                    const absSecs = Math.floor(Math.abs(rawValue));
-                    const hh = String(Math.floor(absSecs / 3600)).padStart(2, '0');
-                    const mm = String(Math.floor((absSecs % 3600) / 60)).padStart(2, '0');
-                    const ss = String(absSecs % 60).padStart(2, '0');
-                    return makeLine('START', `${sign}${hh}:${mm}:${ss}`);
-                }
-                default:
-                    return makeLine(key, String(rawValue));
-            }
-        }
-
-        function formatWaypointLines(name, brgRaw, distNm, targetIndex = 0) {
-            const sp = '<span class="fmt-space"></span>';
-            const wpName = name || 'Port';
-            const idx = (typeof targetIndex === 'number' && isFinite(targetIndex) && targetIndex >= 0) ? Math.floor(targetIndex) : 0;
-            lineWaypNameEl.innerHTML = `<span class="fmt-lbl">T${idx}</span>${sp}<span class="fmt-val">${wpName}</span>`;
-
-            const brgStr = (typeof brgRaw === 'number' && isFinite(brgRaw))
-                ? `${String(((Math.round(brgRaw / 100) % 360) + 360) % 360).padStart(3, '0')}º`
-                : '---º';
-
-            let distStr = '--- m';
-            if (typeof distNm === 'number' && isFinite(distNm) && distNm >= 0) {
-                const km = distNm * 1.852;
-                distStr = km < 1 ? `${Math.round(km * 1000)} m` : `${Number(km.toPrecision(3))} km`;
-            }
-
-            lineWaypNavEl.innerHTML = `<span class="fmt-val">${brgStr}</span>${sp}<span class="fmt-unit">/ ${distStr}</span>`;
-        }
-
-        // Decodifica MsgTelemetry (16 campos de 32 bits = 64 bytes, little-endian)
-        function parseTelemetryBinary(buffer) {
-            if (!(buffer instanceof ArrayBuffer) || buffer.byteLength !== MSG_TELEMETRY_BYTES) {
-                return null;
-            }
-            const view = new DataView(buffer);
-            const msgId = view.getUint32(0, true);
-
-            // Bit 31 en 0 = MsgTelemetry
-            const isTelemetry = ((msgId >>> 31) & 1) === 0;
-            if (!isTelemetry) {
-                return null;
-            }
-
-            const millisRaw    = view.getUint32(4, true);
-            const unixTimeRaw  = view.getUint32(8, true);
-            const latRaw       = view.getInt32(12, true);
-            const lonRaw       = view.getInt32(16, true);
-            const sogRaw       = view.getInt32(20, true);
-            const cogRaw       = view.getInt32(24, true);
-            const gpsFlags     = view.getUint32(28, true);
-            const headingRaw   = view.getInt32(32, true);
-            const rollRaw      = view.getInt32(36, true);
-            const pitchRaw     = view.getInt32(40, true);
-            const gyroXRaw     = view.getInt32(44, true);
-            const gyroYRaw     = view.getInt32(48, true);
-            const gyroZRaw     = view.getInt32(52, true);
-            const windDirRaw   = view.getInt32(56, true);
-            const windSpdRaw   = view.getInt32(60, true);
-
-            const hasFix = (gpsFlags & GPS_FLAG_HAS_FIX) !== 0;
-
-            return {
-                msgType: MSG_TYPE_TELEMETRY,
-                txId: msgId & 0xFFFF,
-                millis: millisRaw,
-                hasFix,
-                gpsFlags,
-                raw: {
-                    unixTime:  unixTimeRaw > 0 ? unixTimeRaw : null,
-                    secsStart: null,
-                    lat:       hasFix ? latRaw : null,
-                    lon:       hasFix ? lonRaw : null,
-                    sog:       hasFix ? sogRaw : null,
-                    cog:       hasFix ? cogRaw : null,
-                    heading:   headingRaw,
-                    roll:      rollRaw,
-                    pitch:     pitchRaw,
-                    gyroX:     gyroXRaw,
-                    gyroY:     gyroYRaw,
-                    gyroZ:     gyroZRaw,
-                    windDir:   windDirRaw,
-                    windSpd:   windSpdRaw
-                }
-            };
-        }
-
-        function applyTelemetry(msg) {
-            const raw = (msg && msg.raw) ? msg.raw : {};
-
-            // Fila 1: Posición & Waypoint
-            lineLatEl.innerHTML = formatLine(raw.lat, 'LAT');
-            lineLonEl.innerHTML = formatLine(raw.lon, 'LON');
-            formatWaypointLines(raw.wpName ?? 'Port', raw.wpBrg ?? null, raw.wpDist ?? null, raw.wpIndex ?? 0);
-
-            if (typeof raw.unixTime === 'number' && isFinite(raw.unixTime) && raw.unixTime > 0) {
-                lastUnixTime = raw.unixTime;
-            }
-
-            // Fila 2: Viento aparente & Tiempo/Salida
-            const effectiveWindDir = manualWindDirRaw !== null ? manualWindDirRaw : (raw.windDir ?? null);
-            const effectiveWindSpd = manualWindSpdRaw !== null ? manualWindSpdRaw : (raw.windSpd ?? null);
-            lineWindDirEl.innerHTML = formatLine(effectiveWindDir, 'WIND_DIR');
-            lineWindSpdEl.innerHTML = formatLine(effectiveWindSpd, 'WIND_SPD');
-            lineClockEl.innerHTML   = formatLine(raw.unixTime, 'UNIX_TIME');
-            lineStartEl.innerHTML   = formatLine(raw.secsStart, 'START');
-
-            // Fila 3: COG/BRG & Roll/Pitch (sin cambio de color por escora)
-            lastCogRaw = (typeof raw.cog === 'number' && isFinite(raw.cog)) ? raw.cog : null;
-            lineCogEl.innerHTML   = formatLine(raw.cog, 'COG');
-            lineBrgEl.innerHTML   = formatLine(lockedBearing !== null ? lockedBearing * 100 : null, 'BRG', lastCogRaw);
-            lineRollEl.innerHTML  = formatLine(raw.roll, 'ROLL');
-            linePitchEl.innerHTML = formatLine(raw.pitch, 'PITCH');
-
-            // Fila 4: SOG/VMG & Compás móvil / Heading barco
-            lineSogEl.innerHTML     = formatLine(raw.sog, 'SOG');
-            lineVmgEl.innerHTML     = formatLine(raw.vmg ?? null, 'VMG');
-            lineCompassEl.innerHTML = formatLine(currentPhoneHeading !== null ? currentPhoneHeading * 100 : null, 'COMPASS');
-            lineHeadingEl.innerHTML = formatLine(raw.heading, 'HEADING');
-        }
-
-        function updateSliderReadout() {
-            const val = parseFloat(sliderWindSpdEl.value);
-            if (!isNaN(val)) {
-                sliderSpdReadoutEl.innerText = val.toFixed(1) + ' kn';
-            }
-        }
-
-        function onBeaufortChange() {
-            const force = Number(selectBeaufortEl.value);
-            const range = BEAUFORT_RANGES[force] || BEAUFORT_RANGES[4];
-            sliderWindSpdEl.min = String(range.min);
-            sliderWindSpdEl.max = String(range.max);
-            const mid = Number(((range.min + range.max) / 2).toFixed(1));
-            sliderWindSpdEl.value = String(mid);
-            sliderMinLabelEl.innerText = range.min.toFixed(1) + ' kn';
-            sliderMaxLabelEl.innerText = (force === 12 ? '≥' : '') + range.max.toFixed(1) + ' kn';
-            updateSliderReadout();
-        }
-
-        function onWindSliderInput() {
-            updateSliderReadout();
-        }
-
-        function updateLiveWindDirReadout() {
-            if (!liveWindDirReadoutEl) return;
-            if (typeof currentPhoneHeading === 'number' && isFinite(currentPhoneHeading)) {
-                const norm = ((Math.round(currentPhoneHeading) % 360) + 360) % 360;
-                liveWindDirReadoutEl.innerText = 'AWA ' + String(norm).padStart(3, '0') + 'º';
-            } else {
-                liveWindDirReadoutEl.innerText = 'AWA ---º';
-            }
-        }
-
-        const windSamplesTbodyEl = document.getElementById('wind-samples-tbody');
-
-        function formatSampleClock() {
-            if (typeof lastUnixTime === 'number' && isFinite(lastUnixTime) && lastUnixTime > 0) {
-                const d = new Date(lastUnixTime * 1000);
-                const hh = String(d.getUTCHours()).padStart(2, '0');
-                const mm = String(d.getUTCMinutes()).padStart(2, '0');
-                const ss = String(d.getUTCSeconds()).padStart(2, '0');
-                return `${hh}:${mm}:${ss}`;
-            }
-            const now = new Date();
-            const hh = String(now.getHours()).padStart(2, '0');
-            const mm = String(now.getMinutes()).padStart(2, '0');
-            const ss = String(now.getSeconds()).padStart(2, '0');
-            return `${hh}:${mm}:${ss}`;
-        }
-
-        function renderWindSamplesTable() {
-            if (!windSamplesTbodyEl) return;
-            if (!Array.isArray(windSamples) || windSamples.length === 0) {
-                windSamplesTbodyEl.innerHTML = '';
-                return;
-            }
-            const rowsHtml = windSamples.map((s) => {
-                const awaStr = (typeof s.awaDeg === 'number' && isFinite(s.awaDeg))
-                    ? `${String(s.awaDeg).padStart(3, '0')}º`
-                    : '---º';
-                const awsStr = (typeof s.awsKn === 'number' && isFinite(s.awsKn))
-                    ? `${s.awsKn.toFixed(1)} kn`
-                    : '--.- kn';
-                const tackLabel = s.tack === 1 ? 'PORT' : (s.tack === 2 ? 'STBD' : '--');
-                return `<tr><td>${s.timeStr}</td><td>${awaStr}</td><td>${awsStr}</td><td>${tackLabel}</td></tr>`;
-            }).join('');
-            windSamplesTbodyEl.innerHTML = rowsHtml;
-        }
-
-        function loadStoredWindSamples() {
-            try {
-                const rawJson = localStorage.getItem(WIND_SAMPLES_STORAGE_KEY);
-                if (rawJson) {
-                    const parsed = JSON.parse(rawJson);
-                    if (Array.isArray(parsed)) {
-                        windSamples = parsed.slice(0, MAX_WIND_SAMPLES);
-                    }
-                }
-            } catch (e) {
-                windSamples = [];
-            }
-            renderWindSamplesTable();
-        }
-
-        function sampleApparentWind(tackCode = 0) {
-            const spdVal = parseFloat(sliderWindSpdEl.value);
-            const awsKn = !isNaN(spdVal) ? spdVal : null;
-            if (awsKn !== null) {
-                manualWindSpdRaw = Math.round(awsKn * 100);
-            }
-
-            let awaDeg = null;
-            if (typeof currentPhoneHeading === 'number' && isFinite(currentPhoneHeading)) {
-                awaDeg = ((Math.round(currentPhoneHeading) % 360) + 360) % 360;
-                if (awaDeg === 360) awaDeg = 0;
-                manualWindDirRaw = awaDeg * 100;
-            }
-
-            lineWindDirEl.innerHTML = formatLine(manualWindDirRaw, 'WIND_DIR');
-            lineWindSpdEl.innerHTML = formatLine(manualWindSpdRaw, 'WIND_SPD');
-
-            const sampleEntry = {
-                ts: Date.now(),
-                timeStr: formatSampleClock(),
-                awaDeg,
-                awsKn,
-                tack: tackCode
-            };
-            windSamples = [sampleEntry, ...windSamples].slice(0, MAX_WIND_SAMPLES);
-            try {
-                localStorage.setItem(WIND_SAMPLES_STORAGE_KEY, JSON.stringify(windSamples));
-            } catch (e) {}
-            renderWindSamplesTable();
-        }
-
-        onBeaufortChange();
-        updateLiveWindDirReadout();
-        loadStoredWindSamples();
-
-        // Inicialización sin datos del ESP32
-        applyTelemetry(null);
-
-        // --- WEBSOCKETS CON EL ESP32 ---
-        function connect() {
-            ws = new WebSocket('ws://' + window.location.hostname + ':81/');
-            ws.binaryType = 'arraybuffer';
-
-            ws.onopen = () => {
-                led.style.background = "#16a34a";
-                led.title = "Online";
-            };
-
-            ws.onclose = () => {
-                led.style.background = "#dc2626";
-                led.title = "Reconnecting";
-                setTimeout(connect, 3000);
-            };
-
-            ws.onmessage = (event) => {
-                if (event.data instanceof ArrayBuffer) {
-                    const telemetry = parseTelemetryBinary(event.data);
-                    if (telemetry) {
-                        applyTelemetry(telemetry);
-                    }
-                } else {
-                    try {
-                        const data = JSON.parse(event.data);
-                        const hasFix = (typeof data.hasFix === 'boolean') ? data.hasFix : true;
-                        applyTelemetry({
-                            hasFix,
-                            raw: {
-                                unixTime:  data.unixTime ?? null,
-                                secsStart: data.secsStart ?? null,
-                                lat:       hasFix && typeof data.lat === 'number' ? Math.round(data.lat * 10000000) : null,
-                                lon:       hasFix && typeof data.lon === 'number' ? Math.round(data.lon * 10000000) : null,
-                                sog:       hasFix && typeof data.spd === 'number' ? Math.round(data.spd * 100) : null,
-                                cog:       hasFix && typeof data.cog === 'number' ? Math.round(data.cog * 100) : null,
-                                vmg:       typeof data.vmg === 'number' ? Math.round(data.vmg * 100) : null,
-                                heading:   typeof data.heading === 'number' ? Math.round(data.heading * 100) : null,
-                                roll:      typeof data.roll === 'number' ? Math.round(data.roll * 100) : null,
-                                pitch:     typeof data.pitch === 'number' ? Math.round(data.pitch * 100) : null,
-                                windDir:   typeof data.windDir === 'number' ? Math.round(data.windDir * 100) : null,
-                                windSpd:   typeof data.windSpd === 'number' ? Math.round(data.windSpd * 100) : null
-                            }
-                        });
-                    } catch (e) {
-                        console.error("WS message error:", e);
-                    }
-                }
-            };
-        }
-
-        connect();
-
-        // --- SENSOR DE ORIENTACIÓN DEL MÓVIL ---
-        function handleOrientation(event) {
-            let heading = null;
-            if (event.webkitCompassHeading !== undefined) {
-                heading = event.webkitCompassHeading;
-            } else if (event.alpha !== null) {
-                heading = 360 - event.alpha;
-            }
-
-            if (heading !== null && !isNaN(heading)) {
-                heading = heading % 360;
-                if (heading < 0) heading += 360;
-                currentPhoneHeading = Math.round(heading);
-                if (currentPhoneHeading === 360) currentPhoneHeading = 0;
-                lineCompassEl.innerHTML = formatLine(currentPhoneHeading * 100, 'COMPASS');
-                updateLiveWindDirReadout();
-            }
-        }
-
-        if (window.isSecureContext) {
-            if ('ondeviceorientationabsolute' in window) {
-                window.addEventListener('deviceorientationabsolute', handleOrientation, true);
-            } else if (window.DeviceOrientationEvent) {
-                window.addEventListener('deviceorientation', handleOrientation, true);
-            }
-        }
-    </script>
+    <script src="app.js"></script>
 </body>
 </html>

@@ -9,10 +9,19 @@ const TX_ID_MASK          = 0x0000FFFF;
 const GPS_FLAG_HAS_FIX    = 1 << 0;
 const TACK_MASK           = 0x00000003; // bits 0..1: 0=desconocido, 1=babor, 2=estribor
 
+const WAYPOINT_NAMES = [
+    'Port',
+    'Cometee',
+    'Pin',
+    'Winward',
+    'Gate',
+    'Aux'
+];
+
 const MAX_WIND_SAMPLES = 20;
 const WIND_SAMPLES_STORAGE_KEY = 'isha_wind_samples_v1';
 
-// Estado espejo de struct MsgTelemetry (64 bytes, 16 campos)
+// Estado espejo de struct MsgTelemetry (64 bytes, little-endian)
 const tel_state = {
     msg_id:    0,
     millis:    0,
@@ -21,18 +30,14 @@ const tel_state = {
     lon:       null,
     sog:       null,
     cog:       null,
-    gps_flags: 0,
     heading:   null,
     roll:      null,
     pitch:     null,
-    gyro_x:    0,
-    gyro_y:    0,
-    gyro_z:    0,
     awa:       null,
     aws:       null
 };
 
-// Estado espejo de struct MsgUI (84 bytes, 21 campos)
+// Estado espejo de struct MsgUI (84 bytes, little-endian)
 const ui_state = {
     msg_id:     MSG_ID_UI_FLAG >>> 0,
     millis:     0,
@@ -64,8 +69,6 @@ let pending_ui_state = null;  // Copia del MsgUI pendiente si vamos por delante 
 // Variables auxiliares locales de interfaz
 let selected_wp_index = 0;
 let live_aliade_deg   = null;
-let manual_awa_raw    = null;
-let manual_aws_raw    = null;
 let wind_samples      = [];
 
 const theme_menu          = document.getElementById('theme_menu');
@@ -110,7 +113,7 @@ const slider_aws_el         = document.getElementById('slider_aws');
 const slider_min_label_el   = document.getElementById('slider_min_label');
 const slider_max_label_el   = document.getElementById('slider_max_label');
 const slider_aws_readout_el = document.getElementById('slider_aws_readout');
-const live_awa_readout_el   = document.getElementById('live_awa_readout');
+const live_twa_readout_el   = document.getElementById('live_twa_readout') || document.getElementById('live_awa_readout');
 const wind_samples_tbody_el = document.getElementById('wind_samples_tbody');
 
 function get_tx_id(msg_id) {
@@ -178,11 +181,7 @@ if (saved_theme) {
 
 // Control de vistas tipo toggle según fila
 function toggle_view(target_view) {
-    if (active_view === target_view) {
-        active_view = 'main';
-    } else {
-        active_view = target_view;
-    }
+    active_view = (active_view === target_view) ? 'main' : target_view;
     render_view_state();
 }
 
@@ -227,6 +226,67 @@ function render_view_state() {
     }
 }
 
+function normalize_deg_0_359(deg) {
+    return ((Math.round(deg) % 360) + 360) % 360;
+}
+
+function signed_deg_diff(a_deg, b_deg) {
+    let diff = Math.round(a_deg - b_deg);
+    while (diff > 180) diff -= 360;
+    while (diff < -180) diff += 360;
+    return diff;
+}
+
+function get_waypoint_name(index) {
+    const idx = (typeof index === 'number' && isFinite(index)) ? Math.floor(index) : 0;
+    return WAYPOINT_NAMES[idx] || `WP${idx}`;
+}
+
+function get_waypoint_pair(index) {
+    const idx = (typeof index === 'number' && isFinite(index)) ? Math.floor(index) : 0;
+    return {
+        lat: ui_state[`wp${idx}_lat`] ?? 0,
+        lon: ui_state[`wp${idx}_lon`] ?? 0
+    };
+}
+
+// Calcula marcación (0..359º) y distancia en metros desde posición del barco al waypoint
+function compute_waypoint_bearing_and_distance(wp_lat_e7, wp_lon_e7) {
+    if (typeof tel_state.lat !== 'number' || typeof tel_state.lon !== 'number' ||
+        !isFinite(tel_state.lat) || !isFinite(tel_state.lon)) {
+        return { bearing_deg: null, dist_m: null };
+    }
+    if (typeof wp_lat_e7 !== 'number' || typeof wp_lon_e7 !== 'number' ||
+        !isFinite(wp_lat_e7) || !isFinite(wp_lon_e7) || (wp_lat_e7 === 0 && wp_lon_e7 === 0)) {
+        return { bearing_deg: null, dist_m: null };
+    }
+
+    const to_rad = (deg) => (deg * Math.PI) / 180;
+    const to_deg = (rad) => (rad * 180) / Math.PI;
+
+    const lat1 = to_rad(tel_state.lat / 10000000);
+    const lon1 = to_rad(tel_state.lon / 10000000);
+    const lat2 = to_rad(wp_lat_e7 / 10000000);
+    const lon2 = to_rad(wp_lon_e7 / 10000000);
+
+    const d_lat = lat2 - lat1;
+    const d_lon = lon2 - lon1;
+
+    const earth_radius_m = 6371000;
+    const a = Math.sin(d_lat / 2) * Math.sin(d_lat / 2) +
+              Math.cos(lat1) * Math.cos(lat2) *
+              Math.sin(d_lon / 2) * Math.sin(d_lon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    const dist_m = earth_radius_m * c;
+
+    const y = Math.sin(d_lon) * Math.cos(lat2);
+    const x = Math.cos(lat1) * Math.sin(lat2) -
+              Math.sin(lat1) * Math.cos(lat2) * Math.cos(d_lon);
+    const bearing_deg = normalize_deg_0_359(to_deg(Math.atan2(y, x)));
+
+    return { bearing_deg, dist_m };
+}
+
 // Función unificada de formateo usando nombres de campos C
 function format_line(raw_value, field_name, extra = null) {
     const key = String(field_name || '').trim().toUpperCase();
@@ -238,6 +298,49 @@ function format_line(raw_value, field_name, extra = null) {
         const unit_html = unit_str ? `${space_before_unit ? sp : ''}<span class="${unit_class}">${unit_str}</span>` : '';
         return `${lbl_html}<span class="fmt_val">${val_str}</span>${unit_html}`;
     };
+
+    if (key === 'STATUS') {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+            return `<span class="fmt_val">Offline</span>`;
+        }
+        const tx_num = (pending_ui_state !== null)
+            ? get_tx_id(pending_ui_state.msg_id)
+            : (is_valid_num ? raw_value : client_tx_id);
+        return `<span class="fmt_val">Tx #${tx_num}</span>`;
+    }
+
+    // TWA: muestra TWA <twa>º (o ---º), y si hay AWA de telemetría (extra) añade (diffº)
+    if (key === 'TWA') {
+        if (!is_valid_num) {
+            return make_line('TWA', '---', 'º', 'fmt_deg', false);
+        }
+        const twa_deg = normalize_deg_0_359(raw_value / 100);
+        let html = make_line('TWA', String(twa_deg).padStart(3, '0'), 'º', 'fmt_deg', false);
+        if (typeof extra === 'number' && isFinite(extra)) {
+            const awa_deg = normalize_deg_0_359(extra / 100);
+            const diff = signed_deg_diff(awa_deg, twa_deg);
+            const sign = diff > 0 ? '+' : '';
+            html += `${sp}<span class="fmt_unit">(${sign}${diff}º)</span>`;
+        }
+        return html;
+    }
+
+    // TWS: muestra TWS <tws> kn (o --.- kn), y si hay AWS de telemetría (extra) añade (diff kn)
+    if (key === 'TWS') {
+        if (!is_valid_num) {
+            return make_line('TWS', '--.-', 'kn');
+        }
+        const tws_kn = raw_value / 100;
+        const tws_str = (Math.round(tws_kn * 10) / 10).toFixed(1);
+        let html = make_line('TWS', tws_str, 'kn');
+        if (typeof extra === 'number' && isFinite(extra)) {
+            const aws_kn = extra / 100;
+            const diff_kn = Number((aws_kn - tws_kn).toFixed(1));
+            const sign = diff_kn > 0 ? '+' : '';
+            html += `${sp}<span class="fmt_unit">(${sign}${diff_kn.toFixed(1)} kn)</span>`;
+        }
+        return html;
+    }
 
     if (!is_valid_num) {
         switch (key) {
@@ -256,9 +359,9 @@ function format_line(raw_value, field_name, extra = null) {
             case 'ALIADE_LIVE':
                 return make_line('CMP', '---', 'º', 'fmt_deg', false);
             case 'ROLL':
-                return make_line('ROLL', '---', 'º', 'fmt_deg', false);
+                return make_line('HEEL', '---', 'º', 'fmt_deg', false);
             case 'PITCH':
-                return make_line('PITCH', '---', 'º', 'fmt_deg', false);
+                return make_line('TRIM', '---', 'º', 'fmt_deg', false);
             case 'HEADING':
                 return make_line('HDG', '---', 'º', 'fmt_deg', false);
             case 'LAT':
@@ -291,28 +394,27 @@ function format_line(raw_value, field_name, extra = null) {
         case 'ALIADE_LIVE':
         case 'HEADING': {
             const label_map = { COG: 'COG', AWA: 'AWA', ALIADE_LIVE: 'CMP', HEADING: 'HDG' };
-            const deg = Math.round(raw_value / 100);
-            const normalized_deg = ((deg % 360) + 360) % 360;
+            const normalized_deg = normalize_deg_0_359(raw_value / 100);
             return make_line(label_map[key], String(normalized_deg).padStart(3, '0'), 'º', 'fmt_deg', false);
         }
         case 'ALIADE': {
-            const deg = Math.round(raw_value / 100);
-            const normalized_deg = ((deg % 360) + 360) % 360;
+            const normalized_deg = normalize_deg_0_359(raw_value / 100);
             let base = make_line('BRG', String(normalized_deg).padStart(3, '0'), 'º', 'fmt_deg', false);
             if (typeof extra === 'number' && isFinite(extra)) {
                 const cog_deg = Math.round(extra / 100);
-                let delta = Math.round(cog_deg - normalized_deg);
-                while (delta > 180) delta -= 360;
-                while (delta < -180) delta += 360;
+                const delta = signed_deg_diff(cog_deg, normalized_deg);
                 const prefix = delta > 0 ? '+' : '';
                 base += `${sp}<span class="fmt_unit">(${prefix}${delta}º)</span>`;
             }
             return base;
         }
-        case 'ROLL':
+        case 'ROLL': {
+            const deg = Math.round(raw_value / 100);
+            return make_line('HEEL', String(deg), 'º', 'fmt_deg', false);
+        }
         case 'PITCH': {
             const deg = Math.round(raw_value / 100);
-            return make_line(key, String(deg), 'º', 'fmt_deg', false);
+            return make_line('TRIM', String(deg), 'º', 'fmt_deg', false);
         }
         case 'LAT':
         case 'LON': {
@@ -350,25 +452,34 @@ function format_line(raw_value, field_name, extra = null) {
     }
 }
 
-function format_target_lines(target_id = 0, wp_name = 'Port', brg_raw = null, dist_nm = null) {
+function format_target_lines(target_id = 0) {
     const sp = '<span class="fmt_space"></span>';
-    const idx = (typeof target_id === 'number' && isFinite(target_id) && target_id >= 0) ? Math.floor(target_id) : 0;
+    const idx = (typeof target_id === 'number' && isFinite(target_id) && target_id >= 0 && target_id <= 5)
+        ? Math.floor(target_id)
+        : 0;
+    const wp_name = get_waypoint_name(idx);
+    const wp = get_waypoint_pair(idx);
+    const { bearing_deg, dist_m } = compute_waypoint_bearing_and_distance(wp.lat, wp.lon);
+
     line_target_id_el.innerHTML = `<span class="fmt_lbl">T${idx}</span>${sp}<span class="fmt_val">${wp_name}</span>`;
 
-    const brg_str = (typeof brg_raw === 'number' && isFinite(brg_raw))
-        ? `${String(((Math.round(brg_raw / 100) % 360) + 360) % 360).padStart(3, '0')}º`
+    const brg_str = (typeof bearing_deg === 'number' && isFinite(bearing_deg))
+        ? `${String(normalize_deg_0_359(bearing_deg)).padStart(3, '0')}º`
         : '---º';
 
     let dist_str = '--- m';
-    if (typeof dist_nm === 'number' && isFinite(dist_nm) && dist_nm >= 0) {
-        const km = dist_nm * 1.852;
-        dist_str = km < 1 ? `${Math.round(km * 1000)} m` : `${Number(km.toPrecision(3))} km`;
+    if (typeof dist_m === 'number' && isFinite(dist_m) && dist_m >= 0) {
+        if (dist_m >= 1000) {
+            dist_str = `${(dist_m / 1000).toFixed(2)} km`;
+        } else {
+            dist_str = `${Math.round(dist_m)} m`;
+        }
     }
 
     line_target_nav_el.innerHTML = `<span class="fmt_val">${brg_str}</span>${sp}<span class="fmt_unit">/ ${dist_str}</span>`;
 }
 
-// Decodifica struct MsgTelemetry (16 campos de 32 bits = 64 bytes, little-endian)
+// Decodifica struct MsgTelemetry (64 bytes, little-endian)
 function parse_telemetry_binary(buffer) {
     if (!(buffer instanceof ArrayBuffer) || buffer.byteLength !== MSG_TELEMETRY_BYTES) {
         return false;
@@ -376,7 +487,6 @@ function parse_telemetry_binary(buffer) {
     const view = new DataView(buffer);
     const msg_id = view.getUint32(0, true);
 
-    // Bit 31 en 0 = MsgTelemetry
     if (is_ui_msg_id(msg_id)) {
         return false;
     }
@@ -392,20 +502,16 @@ function parse_telemetry_binary(buffer) {
     tel_state.lon       = has_fix ? view.getInt32(16, true) : null;
     tel_state.sog       = has_fix ? view.getInt32(20, true) : null;
     tel_state.cog       = has_fix ? view.getInt32(24, true) : null;
-    tel_state.gps_flags = gps_flags;
     tel_state.heading   = view.getInt32(32, true);
     tel_state.roll      = view.getInt32(36, true);
     tel_state.pitch     = view.getInt32(40, true);
-    tel_state.gyro_x    = view.getInt32(44, true);
-    tel_state.gyro_y    = view.getInt32(48, true);
-    tel_state.gyro_z    = view.getInt32(52, true);
     tel_state.awa       = view.getInt32(56, true);
     tel_state.aws       = view.getInt32(60, true);
 
     return true;
 }
 
-// Decodifica struct MsgUI (21 campos de 32 bits = 84 bytes, little-endian)
+// Decodifica struct MsgUI (84 bytes, little-endian)
 function parse_ui_binary(buffer) {
     if (!(buffer instanceof ArrayBuffer) || buffer.byteLength !== MSG_UI_BYTES) {
         return false;
@@ -413,7 +519,6 @@ function parse_ui_binary(buffer) {
     const view = new DataView(buffer);
     const msg_id = view.getUint32(0, true);
 
-    // Bit 31 en 1 = MsgUI
     if (!is_ui_msg_id(msg_id)) {
         return false;
     }
@@ -483,18 +588,15 @@ function CliRecvTel(buffer) {
 
     const tel_tx_id = get_tx_id(tel_state.msg_id);
 
-    // Si hay un cambio local pendiente y el servidor ya alcanzó ese tx_id, queda confirmado
     if (pending_ui_state !== null) {
         const pending_tx_id = get_tx_id(pending_ui_state.msg_id);
         if (tel_tx_id === pending_tx_id) {
             client_tx_id = tel_tx_id;
             pending_ui_state = null;
         } else if (tel_tx_id !== client_tx_id) {
-            // Reenvía el estado pendiente mientras el servidor no refleje el nuevo tx_id
             CliSendUI(pending_ui_state, false);
         }
     } else if (tel_tx_id !== client_tx_id) {
-        // Vamos por detrás del servidor: envía nuestro estado con nuestro tx_id para sincronizar
         ui_state.msg_id = set_tx_id((ui_state.msg_id | MSG_ID_UI_FLAG) >>> 0, client_tx_id);
         CliSendUI(ui_state, false);
     }
@@ -517,7 +619,6 @@ function CliRecvUI(buffer) {
 
     const incoming_tx_id = get_tx_id(incoming_msg_id);
 
-    // Si tenemos un cambio local pendiente con tx_id mayor, ignoramos un estado antiguo
     if (pending_ui_state !== null) {
         const pending_tx_id = get_tx_id(pending_ui_state.msg_id);
         if (incoming_tx_id < pending_tx_id) {
@@ -528,7 +629,6 @@ function CliRecvUI(buffer) {
         }
     }
 
-    // Si el tx_id recibido concuerda con el del cliente y no hay pendiente, no hace falta cambiar UI
     if (incoming_tx_id === client_tx_id && pending_ui_state === null) {
         return true;
     }
@@ -567,6 +667,7 @@ function CliSendUI(uiState, isNewUserChange = true) {
     }
 
     const payload = encode_ui_binary(ui_state);
+    render_dashboard();
     if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(payload);
         return true;
@@ -574,21 +675,12 @@ function CliSendUI(uiState, isNewUserChange = true) {
     return false;
 }
 
-function format_coord_simple(lat_e7, lon_e7) {
+function format_waypoint_coords(lat_e7, lon_e7) {
     if (typeof lat_e7 !== 'number' || typeof lon_e7 !== 'number' ||
         !isFinite(lat_e7) || !isFinite(lon_e7) || (lat_e7 === 0 && lon_e7 === 0)) {
-        return '--.-º --.-';
+        return `${format_line(null, 'LAT')} · ${format_line(null, 'LON')}`;
     }
-    const lat_deg = (lat_e7 / 10000000).toFixed(5);
-    const lon_deg = (lon_e7 / 10000000).toFixed(5);
-    return `${lat_deg}, ${lon_deg}`;
-}
-
-function get_waypoint_pair(index) {
-    return {
-        lat: ui_state[`wp${index}_lat`] ?? 0,
-        lon: ui_state[`wp${index}_lon`] ?? 0
-    };
+    return `${format_line(lat_e7, 'LAT')} · ${format_line(lon_e7, 'LON')}`;
 }
 
 function render_waypoints_panel() {
@@ -604,8 +696,8 @@ function render_waypoints_panel() {
         const wp = get_waypoint_pair(i);
         const sel_cls = (i === selected_wp_index) ? ' class="selected"' : '';
         html += `<tr${sel_cls} onclick="select_waypoint_slot(${i})">` +
-                `<td>WP${i}</td>` +
-                `<td>${format_coord_simple(wp.lat, wp.lon)}</td>` +
+                `<td>WP${i} ${get_waypoint_name(i)}</td>` +
+                `<td>${format_waypoint_coords(wp.lat, wp.lon)}</td>` +
                 `</tr>`;
     }
     list_el.innerHTML = html;
@@ -636,22 +728,24 @@ function set_selected_waypoint() {
 }
 
 function render_dashboard() {
-    // Fila 1: Posición (lat, lon) & Target (target_id)
+    if (line_status_text_el) {
+        line_status_text_el.innerHTML = format_line(client_tx_id, 'STATUS');
+    }
+
+    // Fila 1: Posición (lat, lon) & Target (marcación/distancia al waypoint activo)
     line_lat_el.innerHTML = format_line(tel_state.lat, 'LAT');
     line_lon_el.innerHTML = format_line(tel_state.lon, 'LON');
-    format_target_lines(ui_state.target_id, 'Port', null, null);
+    format_target_lines(ui_state.target_id);
 
-    // Fila 2: Viento aparente (awa, aws) & Tiempo/Salida (unix_time, secs_start)
-    const effective_awa = manual_awa_raw !== null ? manual_awa_raw : tel_state.awa;
-    const effective_aws = manual_aws_raw !== null ? manual_aws_raw : tel_state.aws;
+    // Fila 2: Viento (TWA/TWS con diferencia respecto a AWA/AWS si hay telemetría) & Tiempo/Salida
     const effective_unix_time = tel_state.unix_time || ui_state.unix_time || null;
 
-    line_awa_el.innerHTML        = format_line(effective_awa, 'AWA');
-    line_aws_el.innerHTML        = format_line(effective_aws, 'AWS');
+    line_awa_el.innerHTML        = format_line(ui_state.twa, 'TWA', tel_state.awa);
+    line_aws_el.innerHTML        = format_line(ui_state.tws, 'TWS', tel_state.aws);
     line_unix_time_el.innerHTML  = format_line(effective_unix_time, 'UNIX_TIME');
     line_secs_start_el.innerHTML = format_line(ui_state.secs_start, 'SECS_START');
 
-    // Fila 3: COG / Alidada fijada (aliade) & Roll / Pitch
+    // Fila 3: COG / Alidada fijada (aliade) & Roll / Pitch (mostrados como HEEL / TRIM)
     line_cog_el.innerHTML    = format_line(tel_state.cog, 'COG');
     line_aliade_el.innerHTML = format_line(ui_state.aliade, 'ALIADE', tel_state.cog);
     line_roll_el.innerHTML   = format_line(tel_state.roll, 'ROLL');
@@ -687,17 +781,13 @@ function on_beaufort_change() {
     update_slider_readout();
 }
 
-function on_wind_slider_input() {
-    update_slider_readout();
-}
-
-function update_live_awa_readout() {
-    if (!live_awa_readout_el) return;
+function update_live_twa_readout() {
+    if (!live_twa_readout_el) return;
     if (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg)) {
-        const norm = ((Math.round(live_aliade_deg) % 360) + 360) % 360;
-        live_awa_readout_el.innerText = 'AWA ' + String(norm).padStart(3, '0') + 'º';
+        const norm = normalize_deg_0_359(live_aliade_deg);
+        live_twa_readout_el.innerText = 'TWA ' + String(norm).padStart(3, '0') + 'º';
     } else {
-        live_awa_readout_el.innerText = 'AWA ---º';
+        live_twa_readout_el.innerText = 'TWA ---º';
     }
 }
 
@@ -724,14 +814,14 @@ function render_wind_samples_table() {
         return;
     }
     const rows_html = wind_samples.map((s) => {
-        const awa_str = (typeof s.awa_deg === 'number' && isFinite(s.awa_deg))
-            ? `${String(s.awa_deg).padStart(3, '0')}º`
+        const twa_str = (typeof s.twa_deg === 'number' && isFinite(s.twa_deg))
+            ? `${String(s.twa_deg).padStart(3, '0')}º`
             : '---º';
-        const aws_str = (typeof s.aws_kn === 'number' && isFinite(s.aws_kn))
-            ? `${s.aws_kn.toFixed(1)} kn`
+        const tws_str = (typeof s.tws_kn === 'number' && isFinite(s.tws_kn))
+            ? `${s.tws_kn.toFixed(1)} kn`
             : '--.- kn';
-        const tack_label = s.tack === 1 ? 'PORT' : (s.tack === 2 ? 'STBD' : '--');
-        return `<tr><td>${s.time_str}</td><td>${awa_str}</td><td>${aws_str}</td><td>${tack_label}</td></tr>`;
+        const tack_label = s.tack === 1 ? 'PORT' : (s.tack === 2 ? 'STBD' : 'WIND');
+        return `<tr><td>${s.time_str}</td><td>${twa_str}</td><td>${tws_str}</td><td>${tack_label}</td></tr>`;
     }).join('');
     wind_samples_tbody_el.innerHTML = rows_html;
 }
@@ -751,31 +841,43 @@ function load_stored_wind_samples() {
     render_wind_samples_table();
 }
 
-function sample_apparent_wind(tack_code = 0) {
+function sample_wind(tack_code = 0, commit_true_wind = false) {
     const spd_val = parseFloat(slider_aws_el.value);
-    const aws_kn = !isNaN(spd_val) ? spd_val : null;
-    if (aws_kn !== null) {
-        manual_aws_raw = Math.round(aws_kn * 100);
+    const slider_tws_kn = !isNaN(spd_val) ? spd_val : null;
+    const sensor_twa_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
+        ? normalize_deg_0_359(live_aliade_deg)
+        : null;
+
+    if (commit_true_wind) {
+        if (slider_tws_kn !== null) {
+            ui_state.tws = Math.round(slider_tws_kn * 100);
+        }
+        if (sensor_twa_deg !== null) {
+            ui_state.twa = sensor_twa_deg * 100;
+        }
     }
 
-    let awa_deg = null;
-    if (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg)) {
-        awa_deg = ((Math.round(live_aliade_deg) % 360) + 360) % 360;
-        if (awa_deg === 360) awa_deg = 0;
-        manual_awa_raw = awa_deg * 100;
+    if (tack_code === 1 || tack_code === 2) {
+        ui_state.tack_flags = (ui_state.tack_flags & ~TACK_MASK) | (tack_code & TACK_MASK);
     }
 
-    // Actualiza los bits 0..1 de tack_flags en ui_state
-    ui_state.tack_flags = (ui_state.tack_flags & ~TACK_MASK) | (tack_code & TACK_MASK);
+    const effective_twa_deg = commit_true_wind
+        ? sensor_twa_deg
+        : (typeof ui_state.twa === 'number' && isFinite(ui_state.twa)
+            ? normalize_deg_0_359(ui_state.twa / 100)
+            : sensor_twa_deg);
 
-    line_awa_el.innerHTML = format_line(manual_awa_raw, 'AWA');
-    line_aws_el.innerHTML = format_line(manual_aws_raw, 'AWS');
+    const effective_tws_kn = commit_true_wind
+        ? slider_tws_kn
+        : (typeof ui_state.tws === 'number' && isFinite(ui_state.tws)
+            ? Number((ui_state.tws / 100).toFixed(1))
+            : slider_tws_kn);
 
     const sample_entry = {
         ts: Date.now(),
         time_str: format_sample_clock(),
-        awa_deg,
-        aws_kn,
+        twa_deg: effective_twa_deg,
+        tws_kn: effective_tws_kn,
         tack: tack_code
     };
     wind_samples = [sample_entry, ...wind_samples].slice(0, MAX_WIND_SAMPLES);
@@ -783,13 +885,17 @@ function sample_apparent_wind(tack_code = 0) {
         localStorage.setItem(WIND_SAMPLES_STORAGE_KEY, JSON.stringify(wind_samples));
     } catch (e) {}
     render_wind_samples_table();
+
+    if (commit_true_wind) {
+        CliSendUI(ui_state, true);
+    } else {
+        render_dashboard();
+    }
 }
 
 on_beaufort_change();
-update_live_awa_readout();
+update_live_twa_readout();
 load_stored_wind_samples();
-
-// Inicialización sin datos del ESP32
 render_dashboard();
 
 // --- WEBSOCKETS CON EL ESP32 ---
@@ -800,11 +906,13 @@ function connect() {
     ws.onopen = () => {
         led.style.background = "#16a34a";
         led.title = "Online";
+        render_dashboard();
     };
 
     ws.onclose = () => {
         led.style.background = "#dc2626";
         led.title = "Reconnecting";
+        render_dashboard();
         setTimeout(connect, 3000);
     };
 
@@ -813,32 +921,13 @@ function connect() {
             if (!CliRecvTel(event.data)) {
                 CliRecvUI(event.data);
             }
-        } else {
-            try {
-                const data = JSON.parse(event.data);
-                const has_fix = (typeof data.has_fix === 'boolean') ? data.has_fix : true;
-                tel_state.unix_time = data.unix_time ?? tel_state.unix_time;
-                tel_state.lat       = has_fix && typeof data.lat === 'number' ? Math.round(data.lat * 10000000) : null;
-                tel_state.lon       = has_fix && typeof data.lon === 'number' ? Math.round(data.lon * 10000000) : null;
-                tel_state.sog       = has_fix && typeof data.sog === 'number' ? Math.round(data.sog * 100) : null;
-                tel_state.cog       = has_fix && typeof data.cog === 'number' ? Math.round(data.cog * 100) : null;
-                tel_state.heading   = typeof data.heading === 'number' ? Math.round(data.heading * 100) : tel_state.heading;
-                tel_state.roll      = typeof data.roll === 'number' ? Math.round(data.roll * 100) : tel_state.roll;
-                tel_state.pitch     = typeof data.pitch === 'number' ? Math.round(data.pitch * 100) : tel_state.pitch;
-                tel_state.awa       = typeof data.awa === 'number' ? Math.round(data.awa * 100) : tel_state.awa;
-                tel_state.aws       = typeof data.aws === 'number' ? Math.round(data.aws * 100) : tel_state.aws;
-                ui_state.secs_start = data.secs_start ?? ui_state.secs_start;
-                render_dashboard();
-            } catch (e) {
-                console.error("WS message error:", e);
-            }
         }
     };
 }
 
 connect();
 
-// --- SENSOR DE ORIENTACIÓN DEL MÓVIL (ALIDADA) ---
+// --- SENSOR DE ORIENTACIÓN DEL MÓVIL (ALIDADA / TWA) ---
 function handle_orientation(event) {
     let heading = null;
     if (event.webkitCompassHeading !== undefined) {
@@ -848,12 +937,10 @@ function handle_orientation(event) {
     }
 
     if (heading !== null && !isNaN(heading)) {
-        heading = heading % 360;
-        if (heading < 0) heading += 360;
-        live_aliade_deg = Math.round(heading);
-        if (live_aliade_deg === 360) live_aliade_deg = 0;
+        const norm = normalize_deg_0_359(heading);
+        live_aliade_deg = norm;
         line_aliade_live_el.innerHTML = format_line(live_aliade_deg * 100, 'ALIADE_LIVE');
-        update_live_awa_readout();
+        update_live_twa_readout();
     }
 }
 
