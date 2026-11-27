@@ -1,46 +1,44 @@
-#ifndef IMU_MANAGER_LSM303_H
-#define IMU_MANAGER_LSM303_H
+#ifndef LSM303_MANAGER_H
+#define LSM303_MANAGER_H
 
-#include <Wire.h>
 #include "ImuManager.h"
+#include <Arduino.h>
+#include <Wire.h>
+#include <stdint.h>
 
-class ImuManagerLsm303 : public ImuManager {
+class Lsm303Manager : public ImuManager {
 public:
-  explicit ImuManagerLsm303(TwoWire& wirePort = Wire,
-                            uint8_t accelAddr = 0x18,
-                            uint8_t magAddr = 0x1E);
+  // Construye el gestor del sensor LSM303 asociado al bus I2C indicado
+  explicit Lsm303Manager(TwoWire& wirePort = Wire);
 
+  // Inicializa acelerómetro y magnetómetro en I2C y ejecuta la calibración inicial
   bool begin() override;
-  void update() override;
 
-  void toTelemetry(MsgTelemetry& telemetry) const override;
-
-  ImuScaledData getRawScaled() const override;
-  ImuScaledData getCalibratedScaled() const override;
-  ImuScaledData getCompensatedScaled() const override;
-
-  // Acceso específico al LSM303 si se necesita calibración o datos crudos de registros
-  const Lsm303RawData& getRawData() const { return _rawData; }
-  const Lsm303AccelCalibration& getCalibrationInt() const { return _calibInt; }
-  const Lsm303FloatData& getCalibrationFloat() const { return _calibFloat; }
+  // Lee acelerómetro y magnetómetro y actualiza los campos públicos escalados × 100
+  bool update() override;
 
 private:
+  static constexpr uint8_t ACCEL_ADDR = 0x18;
+  static constexpr uint8_t MAG_ADDR   = 0x1E;
   static constexpr uint16_t CALIBRATION_SAMPLES = 100;
 
+  struct AccelBias {
+    float ax = 0.0f;
+    float ay = 0.0f;
+    float az = 0.0f;
+  };
+
   TwoWire& _wire;
-  uint8_t _accelAddr;
-  uint8_t _magAddr;
+  AccelBias _accelBias;
 
-  Lsm303AccelCalibration _calibInt;
-  Lsm303FloatData _calibFloat;
-  Lsm303RawData _rawData;
-
+  // Lee las cuentas crudas de 12 bits del acelerómetro por I2C
   bool readAccelRaw(int16_t& ax, int16_t& ay, int16_t& az);
+
+  // Lee las cuentas crudas del magnetómetro por I2C
   bool readMagRaw(int16_t& mx, int16_t& my, int16_t& mz);
 
-  static float calculateHeadingDeg(float x, float y);
-  static int32_t scaleCentis(float val);
-  ImuScaledData computeScaled(bool applyCalib, bool applyTiltComp) const;
+  // Calcula un rumbo normalizado en grados [0, 360) a partir de dos ejes
+  static float calculateHeading(float x, float y);
 };
 
-#endif // IMU_MANAGER_LSM303_H
+#endif // LSM303_MANAGER_H

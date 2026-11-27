@@ -3,23 +3,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Inicializa el gestor NEO-6M con el puerto serie indicado y limpia el búfer NMEA[cite: 6]
 GpsManagerNeo6m::GpsManagerNeo6m(HardwareSerial& serialPort)
     : _serial(serialPort),
       _rxPin(16),
       _txPin(17),
       _baudRate(9600),
-      _nmeaIndex(0),
-      _unixTime(0),
-      _lat(0),
-      _lon(0),
-      _sogCentis(0),
-      _cogCentis(0),
-      _gpsFlags(0),
-      _lastDate(0),
-      _lastGpsTimeCentis(0) {
+      _nmeaIndex(0) {
   memset(_nmeaBuffer, 0, sizeof(_nmeaBuffer));
 }
 
+// Configura el UART y desactiva sentencias NMEA secundarias dejando RMC habilitada[cite: 6]
 bool GpsManagerNeo6m::begin(int rxPin, int txPin, unsigned long baudRate) {
   _rxPin = rxPin;
   _txPin = txPin;
@@ -39,6 +33,7 @@ bool GpsManagerNeo6m::begin(int rxPin, int txPin, unsigned long baudRate) {
   return true;
 }
 
+// Lee bytes entrantes del puerto serie y devuelve true cuando se procesa una lectura válida[cite: 6]
 bool GpsManagerNeo6m::update() {
   bool newValidFix = false;
 
@@ -71,31 +66,12 @@ bool GpsManagerNeo6m::update() {
   return newValidFix;
 }
 
-void GpsManagerNeo6m::toTelemetry(MsgTelemetry& telemetry) const {
-  telemetry.unix_time = _unixTime;
-  telemetry.lat       = _lat;
-  telemetry.lon       = _lon;
-  telemetry.sog       = _sogCentis;
-  telemetry.cog       = _cogCentis;
-  telemetry.gps_flags = _gpsFlags;
-}
-
-bool GpsManagerNeo6m::hasFix() const {
-  return (_gpsFlags & 0x01u) != 0;
-}
-
-uint32_t GpsManagerNeo6m::lastNmeaDate() const {
-  return _lastDate;
-}
-
-uint32_t GpsManagerNeo6m::lastGpsTimeCentis() const {
-  return _lastGpsTimeCentis;
-}
-
+// Envía una trama o comando en crudo al receptor GPS por el puerto serie[cite: 6]
 void GpsManagerNeo6m::sendRawCommand(const char* cmd) {
   _serial.print(cmd);
 }
 
+// Divide una línea NMEA en campos separando por comas y asterisco in-place[cite: 6]
 int GpsManagerNeo6m::splitCsvInPlace(char* line, char* fields[], int maxFields) {
   int count = 0;
   if (maxFields <= 0) return 0;
@@ -112,6 +88,7 @@ int GpsManagerNeo6m::splitCsvInPlace(char* line, char* fields[], int maxFields) 
   return count;
 }
 
+// Verifica que el checksum hexadecimal NMEA coincida con el cuerpo de la trama[cite: 6]
 bool GpsManagerNeo6m::verifyNmeaChecksum(const char* sentence) {
   if (!sentence || sentence[0] != '$') return false;
   const char* star = strchr(sentence, '*');
@@ -129,6 +106,7 @@ bool GpsManagerNeo6m::verifyNmeaChecksum(const char* sentence) {
   return calc == static_cast<uint8_t>(expected);
 }
 
+// Convierte una coordenada NMEA (ddmm.mmmm) y hemisferio a grados decimales × 1e7[cite: 6]
 int32_t GpsManagerNeo6m::convertCoordToE7(double nmeaCoord, char dir) {
   int degrees = static_cast<int>(nmeaCoord / 100.0);
   double minutes = nmeaCoord - (static_cast<double>(degrees) * 100.0);
@@ -139,6 +117,7 @@ int32_t GpsManagerNeo6m::convertCoordToE7(double nmeaCoord, char dir) {
   return static_cast<int32_t>(llround(degDecimal * 10000000.0));
 }
 
+// Calcula el timestamp Unix UTC a partir de la fecha DDMMAA y la hora UTC NMEA[cite: 6]
 uint32_t GpsManagerNeo6m::toUnixTimestamp(uint32_t ddmmaa, double utcTime) {
   if (ddmmaa == 0) return 0;
 
@@ -166,6 +145,7 @@ uint32_t GpsManagerNeo6m::toUnixTimestamp(uint32_t ddmmaa, double utcTime) {
   return static_cast<uint32_t>(totalSecs);
 }
 
+// Empaqueta validez del fix, modo, signo y magnitud de variación magnética en gpsFlags[cite: 6]
 uint32_t GpsManagerNeo6m::buildGpsFlags(bool validFix, char modeChar, double magVarDeg, char magDir) {
   uint32_t flags = 0;
 
@@ -197,6 +177,7 @@ uint32_t GpsManagerNeo6m::buildGpsFlags(bool validFix, char modeChar, double mag
   return flags;
 }
 
+// Valida y parsea una sentencia RMC actualizando los campos públicos heredados de GpsManager[cite: 6]
 bool GpsManagerNeo6m::processSentence(const char* rawLine) {
   if (!verifyNmeaChecksum(rawLine)) {
     return false;
@@ -235,17 +216,17 @@ bool GpsManagerNeo6m::processSentence(const char* rawLine) {
       cs = 0u;
       s += 1u;
     }
-    _lastGpsTimeCentis = ((h * 3600u + m * 60u + s) * 100u) + cs;
+    lastGpsTimeCentis = ((h * 3600u + m * 60u + s) * 100u) + cs;
   }
 
   if (fields[9][0] != '\0') {
-    _lastDate = static_cast<uint32_t>(strtoul(fields[9], nullptr, 10));
+    lastDate = static_cast<uint32_t>(strtoul(fields[9], nullptr, 10));
     if (fields[1][0] != '\0') {
-      _unixTime = toUnixTimestamp(_lastDate, utcVal);
+      unixTime = toUnixTimestamp(lastDate, utcVal);
     }
   }
 
-  _gpsFlags = buildGpsFlags(isValid, modeChar, magVar, magDir);
+  gpsFlags = buildGpsFlags(isValid, modeChar, magVar, magDir);
 
   if (isValid &&
       fields[3][0] != '\0' && fields[4][0] != '\0' &&
@@ -255,17 +236,17 @@ bool GpsManagerNeo6m::processSentence(const char* rawLine) {
     double lonNmea = atof(fields[5]);
     char ew        = fields[6][0];
 
-    _lat = convertCoordToE7(latNmea, ns);
-    _lon = convertCoordToE7(lonNmea, ew);
+    latE7 = convertCoordToE7(latNmea, ns);
+    lonE7 = convertCoordToE7(lonNmea, ew);
 
     if (fields[7][0] != '\0') {
       double sogKnots = atof(fields[7]);
-      _sogCentis = static_cast<int32_t>(llround(sogKnots * 100.0));
+      sogCentis = static_cast<int32_t>(llround(sogKnots * 100.0));
     }
 
     if (fields[8][0] != '\0') {
       double cogDeg = atof(fields[8]);
-      _cogCentis = static_cast<int32_t>(llround(cogDeg * 100.0));
+      cogCentis = static_cast<int32_t>(llround(cogDeg * 100.0));
     }
 
 #if DEBUG_GPS

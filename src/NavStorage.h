@@ -22,37 +22,89 @@ public:
     }
 
     // Fija la fecha inicial de sesión y abre en la raíz los ficheros yyyymmdd_tel.bin y yyyymmdd_ui.bin.
-    bool setDate(uint32_t unixTime) {
+    bool setDate(uint32_t unixTime, const MsgUserInput* defaultInput = nullptr) {
         if (_filesOpened) {
+            Serial.printf("[NAV][DATE] Ya abierto: tel=%s ui=%s\n", _telPath, _uiPath);
             return true;
         }
 
-        if (!_sd.isMounted() || unixTime < MIN_VALID_UNIX_TIME) {
-            Serial.printf("[NAV][ERR] gmtime_r fallo para unixTime=%u\n", unixTime);
+        if (!_sd.isMounted()) {
+            Serial.printf("[NAV][DATE][ERR] SD no montada (unixTime=%u)\n", unixTime);
+            return false;
+        }
+
+        if (unixTime < MIN_VALID_UNIX_TIME) {
+            Serial.printf("[NAV][DATE][ERR] unixTime invalido=%u (< %u)\n",
+                          unixTime, static_cast<unsigned>(MIN_VALID_UNIX_TIME));
             return false;
         }
 
         time_t raw = static_cast<time_t>(unixTime);
         struct tm utcTm {};
         if (gmtime_r(&raw, &utcTm) == nullptr) {
-            Serial.printf("[NAV][ERR] gmtime_r fallo para unixTime=%u\n", unixTime);
+            Serial.printf("[NAV][DATE][ERR] gmtime_r fallo para unixTime=%u\n", unixTime);
             return false;
         }
 
         snprintf(_telPath, sizeof(_telPath), "/%04d%02d%02d_tel.bin",
-                 utcTm.tm_year + 1900, utcTm.tm_mon + 1, utcTm.tm_mday);
+                utcTm.tm_year + 1900, utcTm.tm_mon + 1, utcTm.tm_mday);
         snprintf(_uiPath, sizeof(_uiPath), "/%04d%02d%02d_ui.bin",
-                 utcTm.tm_year + 1900, utcTm.tm_mon + 1, utcTm.tm_mday);
+                utcTm.tm_year + 1900, utcTm.tm_mon + 1, utcTm.tm_mday);
+
+        Serial.printf("[NAV][DATE] unix=%u -> tel=%s ui=%s\n", unixTime, _telPath, _uiPath);
 
         _telFile = _sd.open(_telPath, FILE_APPEND);
         if (!_telFile) {
+            Serial.printf("[NAV][DATE][ERR] Fallo al abrir %s\n", _telPath);
             return false;
         }
+        Serial.printf("[NAV][DATE] Abierto %s (size=%u)\n",
+                      _telPath, static_cast<unsigned>(_telFile.size()));
 
         _uiFile = _sd.open(_uiPath, FILE_APPEND);
         if (!_uiFile) {
+            Serial.printf("[NAV][DATE][ERR] Fallo al abrir %s\n", _uiPath);
             _sd.close(_telFile);
             return false;
+        }
+
+        size_t uiSize = static_cast<size_t>(_uiFile.size());
+        Serial.printf("[NAV][DATE] Abierto %s (size=%u, defaultInput=%s)\n",
+                      _uiPath, static_cast<unsigned>(uiSize),
+                      (defaultInput != nullptr) ? "SI" : "NO");
+
+        if (uiSize == 0U) {
+            MsgUserInput initInput = (defaultInput != nullptr) ? *defaultInput : makeDefaultInput();
+            if (initInput.msg_id == 0U) {
+                initInput.msg_id = make_msg_id(0U, 0U);
+            }
+            if (initInput.unix_time == 0U) {
+                initInput.unix_time = unixTime;
+            }
+            size_t written = _sd.writePacket(_uiFile, initInput, true);
+            Serial.printf("[NAV][DATE][UI] Inicializando vacio: written=%u/%u newSize=%u\n",
+                          static_cast<unsigned>(written),
+                          static_cast<unsigned>(sizeof(MsgUserInput)),
+                          static_cast<unsigned>(_uiFile.size()));
+            if (written == sizeof(MsgUserInput)) {
+                _lastUserInput = initInput;
+                _hasUserInput = true;
+            }
+        } else {
+            MsgUserInput candidate{};
+            size_t recordsRead = 0U;
+            if (_uiFile.seek(0)) {
+                while (_uiFile.read(reinterpret_cast<uint8_t*>(&candidate), sizeof(MsgUserInput)) == sizeof(MsgUserInput)) {
+                    _lastUserInput = candidate;
+                    ++recordsRead;
+                }
+            }
+            _hasUserInput = (recordsRead > 0U);
+            _uiFile.seek(_uiFile.size());
+            Serial.printf("[NAV][DATE][UI] Existente: records=%u hasLast=%d pos=%u\n",
+                          static_cast<unsigned>(recordsRead),
+                          _hasUserInput ? 1 : 0,
+                          static_cast<unsigned>(_uiFile.position()));
         }
 
         _filesOpened = true;

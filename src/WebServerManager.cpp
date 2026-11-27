@@ -1,14 +1,22 @@
 #include "WebServerManager.h"
 
 static WebSocketsServer* globalWsPtr = nullptr;
+static WebServerManager* activeManagerPtr = nullptr;
 
 WebServerManager::WebServerManager()
-    : server(80), webSocket(81), txPower(78) {
+    : server(80), webSocket(81) {
     globalWsPtr = &webSocket;
-    memset(ssid, 0, sizeof(ssid));
-    memset(password, 0, sizeof(password));
-    strcpy(ssid, "ISHA_Boat_AP");
-    strcpy(password, "");
+    activeManagerPtr = this;
+    txPower = 78;
+    strlcpy(ssid, "ISHA_Boat_AP", sizeof(ssid));
+    strlcpy(password, "", sizeof(password));
+    strlcpy(ip, "192.168.4.1", sizeof(ip));
+    strlcpy(gateway, "192.168.4.1", sizeof(gateway));
+    strlcpy(subnet, "255.255.255.0", sizeof(subnet));
+}
+
+void WebServerManager::setOnBinaryReceive(BinaryRecvCallback cb) {
+    _onBinaryRecv = cb;
 }
 
 bool WebServerManager::begin() {
@@ -17,14 +25,20 @@ bool WebServerManager::begin() {
         return false;
     }
 
-    if (!loadConfiguration()) {
-        Serial.println("[WebServer] Usando valores por defecto ante fallo de lectura de config.ini");
-    }
-
     WiFi.mode(WIFI_AP);
 
-    if (localIp != IPAddress(0, 0, 0, 0)) {
-        WiFi.softAPConfig(localIp, gateway, subnet);
+    IPAddress parsedIp;
+    IPAddress parsedGateway;
+    IPAddress parsedSubnet;
+
+    bool validIp = parsedIp.fromString(ip);
+    bool validGw = parsedGateway.fromString(gateway);
+    bool validSn = parsedSubnet.fromString(subnet);
+
+    if (validIp && validGw && validSn && parsedIp != IPAddress(0, 0, 0, 0)) {
+        WiFi.softAPConfig(parsedIp, parsedGateway, parsedSubnet);
+    } else if (!validIp || !validGw || !validSn) {
+        Serial.println("[WebServer] Parámetros IP/GW/Subnet no válidos; usando configuración AP por defecto");
     }
 
     WiFi.softAP(ssid, password);
@@ -52,47 +66,6 @@ void WebServerManager::stop() {
     WiFi.mode(WIFI_OFF); // Al apagar el WiFi se cierran automáticamente todos los sockets
     LittleFS.end();
     Serial.println("[WebServer] Wi-Fi y servidor detenidos (Ahorro de energía).");
-}
-
-void WebServerManager::trim(char* str) {
-    if (!str) return;
-    char* start = str;
-    while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') start++;
-    if (start != str) {
-        memmove(str, start, strlen(start) + 1);
-    }
-    int len = strlen(str);
-    while (len > 0 && (str[len - 1] == ' ' || str[len - 1] == '\t' || str[len - 1] == '\r' || str[len - 1] == '\n')) {
-        str[len - 1] = '\0';
-        len--;
-    }
-}
-
-bool WebServerManager::loadConfiguration() {
-    strncpy(ssid, g_webServerConfig.ssid, sizeof(ssid) - 1);
-    ssid[sizeof(ssid) - 1] = '\0';
-
-    strncpy(password, g_webServerConfig.password, sizeof(password) - 1);
-    password[sizeof(password) - 1] = '\0';
-
-    txPower = g_webServerConfig.txPower;
-
-    if (!localIp.fromString(g_webServerConfig.ip)) {
-        localIp.fromString("192.168.4.1");
-        Serial.println("[WebServer] IP no válida en config; usando 192.168.4.1");
-    }
-
-    if (!gateway.fromString(g_webServerConfig.gateway)) {
-        gateway.fromString("192.168.4.1");
-        Serial.println("[WebServer] Gateway no válido en config; usando 192.168.4.1");
-    }
-
-    if (!subnet.fromString(g_webServerConfig.subnet)) {
-        subnet.fromString("255.255.255.0");
-        Serial.println("[WebServer] Subnet no válida en config; usando 255.255.255.0");
-    }
-
-    return true;
 }
 
 void WebServerManager::setupWebServer() {
@@ -147,8 +120,10 @@ void WebServerManager::webSocketEvent(uint8_t num, WStype_t type, uint8_t * payl
             break;
         }
         case WStype_BIN:
-            // Aquí llegarán las tramas binarias (ej. MsgUiInput o MsgWaypoints) desde el cliente
             Serial.printf("[%u] Trama binaria recibida (%u bytes)\n", num, (unsigned)length);
+            if (activeManagerPtr != nullptr && activeManagerPtr->_onBinaryRecv != nullptr) {
+                activeManagerPtr->_onBinaryRecv(payload, length);
+            }
             break;
         default:
             break;

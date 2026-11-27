@@ -1,65 +1,73 @@
 #include <Arduino.h>
-#include <math.h>
+//#include <math.h>
 #include <string.h>
-#include "SensorTypes.h"
+//#include "SensorTypes.h"
 
-WebServerConfig g_webServerConfig;
-MsgUserInput g_userInput;
+//NavState g_NavState;
 
 #include "MicroSdManager.h"
-#include "NavStorage.h"
-#include "ImuManager.h"
+//#include "NavStorage.h"
+//#include "ImuManager.h"
 #include "ImuManagerLsm303.h"
 #include "GpsManagerNeo6m.h"
 #include "Ssd1306Manager.h"
 #include "WebServerManager.h"
+#include "NavManager.h"
 
-#ifndef DISPLAY_INTERVAL_MS
-#define DISPLAY_INTERVAL_MS 250
-#endif
-const unsigned long REFRESH_INTERVAL_MS = DISPLAY_INTERVAL_MS;
-
-#ifndef DEBUG_GPS
-#define DEBUG_GPS 0
-#endif
-
-static const uint16_t MSG_TYPE_TELEMETRY = 0;
-
+//---
 MicroSdManager sd(5);
-NavStorage navStorage(sd);
-ImuManagerLsm303 imuLsm303(Wire);
+//NavStorage navStorage(sd);
+Lsm303Manager imuLsm303(Wire);
 ImuManager& imuManager = imuLsm303;
 GpsManagerNeo6m gpsNeo6m(Serial2);
 GpsManager& gpsManager = gpsNeo6m;
 Ssd1306Manager oled(0x3C);
 WebServerManager webServerManager;
 
-MsgTelemetry currentTelemetry = {};
-
-unsigned long lastDisplayMillis = 0;
-bool sdMounted = false;
-uint32_t recordedPackets = 0;
-uint32_t recordedMinutes = 0;
-int32_t secsStart = 0;
-
-void buildTelemetryMsg(MsgTelemetry& out,
-                       const GpsManager& gps,
-                       const ImuManager& imu,
-                       uint16_t txId) {
-    memset(&out, 0, sizeof(MsgTelemetry));
-
-    out.msg_id     = make_msg_id(MSG_TYPE_TELEMETRY, txId);
-    out.secs_start = secsStart;
-
-    // Vuelca unix_time, lat (×1e7), lon (×1e7), sog (×100), cog (×100) y gps_flags
-    gps.toTelemetry(out);
-
-    // Vuelca orientación (grados ×100) y giroscopio (°/s ×100)
-    imu.toTelemetry(out);
-
-    //out.awd   = 0;
-    //out.wind_spd   = 0;
+static bool sendBinaryToClients(const uint8_t* data, size_t length) {
+    if (data == nullptr || length == 0) {
+        return false;
+    }
+    webServerManager.broadcastBinary(data, length);
+    return true;
 }
+
+NavManager navManager(&sendBinaryToClients, sd);
+
+void EspRecvMsg(const uint8_t* data, size_t length) {
+    if (data == nullptr || length < sizeof(uint32_t)) {
+        Serial.printf("[ERR][WS] Trama vacia o demasiado corta (len=%u)\n",
+                      static_cast<unsigned>(length));
+        return;
+    }
+
+    uint32_t msgId = 0u;
+    std::memcpy(&msgId, data, sizeof(msgId));
+
+    if (is_msg_ui(msgId)) {
+        if (length != sizeof(MsgUI)) {
+            Serial.printf("[ERR][WS] MsgUI con tamano inadecuado: %u bytes (esperados %u)\n",
+                          static_cast<unsigned>(length),
+                          static_cast<unsigned>(sizeof(MsgUI)));
+            return;
+        }
+        navManager.SrvRecvUI(data, length);
+    } else if (is_msg_tel(msgId)) {
+        Serial.printf("[ERR][WS] Mensaje de telemetria no esperado desde cliente (len=%u)\n",
+                      static_cast<unsigned>(length));
+    } else {
+        Serial.printf("[ERR][WS] msg_id no reconocido: 0x%08X (len=%u)\n",
+                      static_cast<unsigned>(msgId),
+                      static_cast<unsigned>(length));
+    }
+}
+
+//------------------------------- fichero de configuracion
+
+#include <LittleFS.h>
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
 
 namespace { // namespace anónimo: visible solo dentro de este .cpp
 
@@ -73,27 +81,26 @@ void trimInPlace(char* str) {
     if (!str) return;
 
     char* start = str;
-    while (*start && isspace(static_cast<unsigned char>(*start))) {
+    while (*start && std::isspace(static_cast<unsigned char>(*start))) {
         ++start;
     }
     if (start != str) {
-        memmove(str, start, strlen(start) + 1);
+        std::memmove(str, start, std::strlen(start) + 1);
     }
 
-    size_t len = strlen(str);
-    while (len > 0 && isspace(static_cast<unsigned char>(str[len - 1]))) {
+    size_t len = std::strlen(str);
+    while (len > 0 && std::isspace(static_cast<unsigned char>(str[len - 1]))) {
         str[--len] = '\0';
     }
 }
 
 int32_t parseInt32(const char* val) {
-    return static_cast<int32_t>(strtol(val, nullptr, 10));
+    return static_cast<int32_t>(std::strtol(val, nullptr, 10));
 }
 
 } // namespace
 
-bool loadConfigFile(const char* path, WebServerConfig& webCfg, MsgUserInput& userInput) {
-    // Misma lógica de lectura de [WebServer] y [Waypoints]
+bool loadConfigFile(const char* path, WebServerManager& webServerManager, NavManager& navManager) {
     File file = LittleFS.open(path, "r");
     if (!file) {
         return false;
@@ -101,6 +108,10 @@ bool loadConfigFile(const char* path, WebServerConfig& webCfg, MsgUserInput& use
 
     Section currentSection = Section::None;
     char lineBuffer[128];
+
+    int32_t wpLat[6] = {0};
+    int32_t wpLon[6] = {0};
+    bool wpSet[6]    = {false};
 
     while (file.available()) {
         int len = file.readBytesUntil('\n', lineBuffer, sizeof(lineBuffer) - 1);
@@ -117,15 +128,15 @@ bool loadConfigFile(const char* path, WebServerConfig& webCfg, MsgUserInput& use
         }
 
         if (lineBuffer[0] == '[') {
-            char* endBracket = strchr(lineBuffer, ']');
+            char* endBracket = std::strchr(lineBuffer, ']');
             if (endBracket != nullptr) {
                 *endBracket = '\0';
                 char* secName = lineBuffer + 1;
                 trimInPlace(secName);
 
-                if (strcmp(secName, "WebServer") == 0) {
+                if (std::strcmp(secName, "WebServer") == 0) {
                     currentSection = Section::WebServer;
-                } else if (strcmp(secName, "Waypoints") == 0) {
+                } else if (std::strcmp(secName, "Waypoints") == 0) {
                     currentSection = Section::Waypoints;
                 } else {
                     currentSection = Section::None;
@@ -134,7 +145,7 @@ bool loadConfigFile(const char* path, WebServerConfig& webCfg, MsgUserInput& use
             continue;
         }
 
-        char* eq = strchr(lineBuffer, '=');
+        char* eq = std::strchr(lineBuffer, '=');
         if (eq == nullptr) {
             continue;
         }
@@ -146,43 +157,52 @@ bool loadConfigFile(const char* path, WebServerConfig& webCfg, MsgUserInput& use
         trimInPlace(val);
 
         if (currentSection == Section::WebServer) {
-            if (strcmp(key, "ssid") == 0) {
-                strncpy(webCfg.ssid, val, sizeof(webCfg.ssid) - 1);
-                webCfg.ssid[sizeof(webCfg.ssid) - 1] = '\0';
-            } else if (strcmp(key, "password") == 0) {
-                strncpy(webCfg.password, val, sizeof(webCfg.password) - 1);
-                webCfg.password[sizeof(webCfg.password) - 1] = '\0';
-            } else if (strcmp(key, "tx_power") == 0) {
-                webCfg.txPower = atoi(val);
-            } else if (strcmp(key, "ip") == 0) {
-                strncpy(webCfg.ip, val, sizeof(webCfg.ip) - 1);
-                webCfg.ip[sizeof(webCfg.ip) - 1] = '\0';
-            } else if (strcmp(key, "gateway") == 0) {
-                strncpy(webCfg.gateway, val, sizeof(webCfg.gateway) - 1);
-                webCfg.gateway[sizeof(webCfg.gateway) - 1] = '\0';
-            } else if (strcmp(key, "subnet") == 0) {
-                strncpy(webCfg.subnet, val, sizeof(webCfg.subnet) - 1);
-                webCfg.subnet[sizeof(webCfg.subnet) - 1] = '\0';
+            if (std::strcmp(key, "ssid") == 0) {
+                std::strncpy(webServerManager.ssid, val, sizeof(webServerManager.ssid) - 1);
+                webServerManager.ssid[sizeof(webServerManager.ssid) - 1] = '\0';
+            } else if (std::strcmp(key, "password") == 0) {
+                std::strncpy(webServerManager.password, val, sizeof(webServerManager.password) - 1);
+                webServerManager.password[sizeof(webServerManager.password) - 1] = '\0';
+            } else if (std::strcmp(key, "tx_power") == 0) {
+                webServerManager.txPower = std::atoi(val);
+            } else if (std::strcmp(key, "ip") == 0) {
+                std::strncpy(webServerManager.ip, val, sizeof(webServerManager.ip) - 1);
+                webServerManager.ip[sizeof(webServerManager.ip) - 1] = '\0';
+            } else if (std::strcmp(key, "gateway") == 0) {
+                std::strncpy(webServerManager.gateway, val, sizeof(webServerManager.gateway) - 1);
+                webServerManager.gateway[sizeof(webServerManager.gateway) - 1] = '\0';
+            } else if (std::strcmp(key, "subnet") == 0) {
+                std::strncpy(webServerManager.subnet, val, sizeof(webServerManager.subnet) - 1);
+                webServerManager.subnet[sizeof(webServerManager.subnet) - 1] = '\0';
             }
         } else if (currentSection == Section::Waypoints) {
-            if (strcmp(key, "wp0_lat") == 0)      userInput.wp0_lat = parseInt32(val);
-            else if (strcmp(key, "wp0_lon") == 0) userInput.wp0_lon = parseInt32(val);
-            else if (strcmp(key, "wp1_lat") == 0) userInput.wp1_lat = parseInt32(val);
-            else if (strcmp(key, "wp1_lon") == 0) userInput.wp1_lon = parseInt32(val);
-            else if (strcmp(key, "wp2_lat") == 0) userInput.wp2_lat = parseInt32(val);
-            else if (strcmp(key, "wp2_lon") == 0) userInput.wp2_lon = parseInt32(val);
-            else if (strcmp(key, "wp3_lat") == 0) userInput.wp3_lat = parseInt32(val);
-            else if (strcmp(key, "wp3_lon") == 0) userInput.wp3_lon = parseInt32(val);
-            else if (strcmp(key, "wp4_lat") == 0) userInput.wp4_lat = parseInt32(val);
-            else if (strcmp(key, "wp4_lon") == 0) userInput.wp4_lon = parseInt32(val);
-            else if (strcmp(key, "wp5_lat") == 0) userInput.wp5_lat = parseInt32(val);
-            else if (strcmp(key, "wp5_lon") == 0) userInput.wp5_lon = parseInt32(val);
+            if (std::strcmp(key, "wp0_lat") == 0)      { wpLat[0] = parseInt32(val); wpSet[0] = true; }
+            else if (std::strcmp(key, "wp0_lon") == 0) { wpLon[0] = parseInt32(val); wpSet[0] = true; }
+            else if (std::strcmp(key, "wp1_lat") == 0) { wpLat[1] = parseInt32(val); wpSet[1] = true; }
+            else if (std::strcmp(key, "wp1_lon") == 0) { wpLon[1] = parseInt32(val); wpSet[1] = true; }
+            else if (std::strcmp(key, "wp2_lat") == 0) { wpLat[2] = parseInt32(val); wpSet[2] = true; }
+            else if (std::strcmp(key, "wp2_lon") == 0) { wpLon[2] = parseInt32(val); wpSet[2] = true; }
+            else if (std::strcmp(key, "wp3_lat") == 0) { wpLat[3] = parseInt32(val); wpSet[3] = true; }
+            else if (std::strcmp(key, "wp3_lon") == 0) { wpLon[3] = parseInt32(val); wpSet[3] = true; }
+            else if (std::strcmp(key, "wp4_lat") == 0) { wpLat[4] = parseInt32(val); wpSet[4] = true; }
+            else if (std::strcmp(key, "wp4_lon") == 0) { wpLon[4] = parseInt32(val); wpSet[4] = true; }
+            else if (std::strcmp(key, "wp5_lat") == 0) { wpLat[5] = parseInt32(val); wpSet[5] = true; }
+            else if (std::strcmp(key, "wp5_lon") == 0) { wpLon[5] = parseInt32(val); wpSet[5] = true; }
+        }
+    }
+
+    for (uint8_t i = 0; i < 6; ++i) {
+        if (wpSet[i]) {
+            navManager.setWaypoint(i, wpLat[i], wpLon[i]);
         }
     }
 
     file.close();
     return true;
 }
+
+
+//------------------------------ setup
 
 void setup() {
     Serial.begin(115200);
@@ -198,7 +218,7 @@ void setup() {
     if (!LittleFS.begin()) {
         Serial.println("[WARN] No se pudo montar LittleFS.");
     } else {
-        if (loadConfigFile("/config.ini", g_webServerConfig, g_userInput)) {
+        if (loadConfigFile("/config.ini", webServerManager, navManager)) {
             Serial.println("[CFG] Configuración cargada desde /config.ini.");
         } else {
             Serial.println("[WARN] No se pudo leer /config.ini; se usan valores por defecto.");
@@ -207,16 +227,6 @@ void setup() {
     }
 
     sd.begin();
-    // sdMounted = sd.begin();
-    // if (!sdMounted) {
-    //     Serial.println("[SD] Error: No se pudo inicializar la tarjeta SD (Comprobar inserción).");
-    // } else {
-    //     if (navStorage.beginSession("/telemetria")) {
-    //         Serial.println("[SD] Fichero de registro de sesión preparado para escritura.");
-    //     } else {
-    //         Serial.println("[ERROR] No se pudo abrir el archivo de log en la SD.");
-    //     }
-    // }
 
     if (!imuManager.begin()) {
         Serial.println("[ERROR] No se pudo detectar el sensor LSM303.");
@@ -224,6 +234,7 @@ void setup() {
         Serial.println("[IMU] Sensor LSM303 inicializado y calibrado correctamente.");
     }
 
+    webServerManager.setOnBinaryReceive(EspRecvMsg);
     if (!webServerManager.begin()) {
         Serial.println("[ERROR] Fallo al iniciar WebServerManager / LittleFS.");
     }
@@ -232,36 +243,38 @@ void setup() {
     Serial.println("[GPS] GpsManager iniciado. Esperando cobertura de satélites...");
 
     oled.setLine(0, "Sistema Listo");
-    //oled.setLine(1, sdMounted ? "Buscando GPS..." : "Error tarjeta SD");
     oled.setLine(1, sd.isMounted() ? "Buscando GPS..." : "Error tarjeta SD");
     oled.update();
 
     Serial.println("--- SISTEMA LISTO Y EN BUCLE DE ADQUISICIÓN ---\n");
 }
 
+//------------------------------
+
+#ifndef DISPLAY_INTERVAL_MS
+#define DISPLAY_INTERVAL_MS 250UL
+#endif
+
+#ifndef DEBUG_GPS
+#define DEBUG_GPS 0
+#endif
+
+namespace {
+constexpr unsigned long REFRESH_INTERVAL_MS = static_cast<unsigned long>(DISPLAY_INTERVAL_MS);
+unsigned long lastDisplayMillis = 0UL;
+} // namespace
+
 void loop() {
-    unsigned long currentMillis = millis();
+    const uint32_t currentMillis = millis();
 
     webServerManager.update();
-    imuManager.update();
 
     if (gpsManager.update()) {
-        // navStorage.updateDateFromNmea(gpsManager.lastNmeaDate());
-
-        buildTelemetryMsg(currentTelemetry, gpsManager, imuManager, navStorage.currentTxId());
-        navStorage.setDate(1795564800U); // 25Nov2026
-        size_t written = navStorage.recordTelemetry(currentTelemetry);
-        if (written == sizeof(MsgTelemetry)) {
-            recordedPackets++;
-            recordedMinutes += 1;
+        if (gpsManager.hasFix() && gpsManager.unixTime > 0u) {
+            navManager.SetDate(gpsManager.unixTime);
         }
 
-
-        // size_t written = navStorage.logTelemetry(currentTelemetry);
-        // if (written == sizeof(MsgTelemetry)) {
-        //     recordedPackets++;
-        //     recordedMinutes += 1;
-        // }
+        navManager.setGpsData(currentMillis, gpsManager);
 
 #if DEBUG_GPS
         Serial.printf("[LOG] GPS Trama recibida | Hora cs: %u | Estado: %c\n",
@@ -269,57 +282,46 @@ void loop() {
 #endif
     }
 
+    if (imuManager.update()) {
+        navManager.setImuData(currentMillis, imuManager);
+    }
+
+    navManager.loop(currentMillis);
+
     if (currentMillis - lastDisplayMillis >= REFRESH_INTERVAL_MS) {
         lastDisplayMillis = currentMillis;
 
-        MsgTelemetry txMsg;
-        buildTelemetryMsg(txMsg, gpsManager, imuManager, navStorage.currentTxId());
-        
-        webServerManager.broadcastBinary(reinterpret_cast<const uint8_t*>(&txMsg), sizeof(MsgTelemetry));
+        char buf[32];
 
-        char buf[22];
-        uint32_t blockCount = recordedMinutes / 60;
-        //unsigned currentFileNum = (sd.fileIndex > 0) ? (unsigned)sd.fileIndex : 0U;
-
-        // if (!sdMounted) {
-        //     snprintf(buf, sizeof(buf), "NO SD %02u#%02u",
-        //              currentFileNum, static_cast<unsigned>(blockCount));
-        // } else if (gpsManager.hasFix()) {
         if (gpsManager.hasFix()) {
-            float latDeg = static_cast<float>(txMsg.lat) / 10000000.0f;
-            float lonDeg = static_cast<float>(txMsg.lon) / 10000000.0f;
+            const float latDeg = static_cast<float>(gpsManager.latE7) / 10000000.0f;
+            const float lonDeg = static_cast<float>(gpsManager.lonE7) / 10000000.0f;
 
-            char ns = (latDeg >= 0.0f) ? 'N' : 'S';
-            char ew = (lonDeg >= 0.0f) ? 'E' : 'W';
+            const char ns = (latDeg >= 0.0f) ? 'N' : 'S';
+            const char ew = (lonDeg >= 0.0f) ? 'E' : 'W';
 
-            float latMin = fabsf(latDeg - static_cast<float>(static_cast<int>(latDeg))) * 60.0f;
-            float lonMin = fabsf(lonDeg - static_cast<float>(static_cast<int>(lonDeg))) * 60.0f;
+            const float latMin = std::fabs(latDeg - static_cast<float>(static_cast<int>(latDeg))) * 60.0f;
+            const float lonMin = std::fabs(lonDeg - static_cast<float>(static_cast<int>(lonDeg))) * 60.0f;
 
-            // snprintf(buf, sizeof(buf), "%02u#%02u %.1f%c %.1f%c",
-            //          currentFileNum, static_cast<unsigned>(blockCount),
-            //          latMin, ns, lonMin, ew);
-            snprintf(buf, sizeof(buf), "%s %.1f%c %.1f%c", sd.status(), latMin, ns, lonMin, ew);
-
+            std::snprintf(buf, sizeof(buf), "%s %.1f%c %.1f%c", sd.status(), latMin, ns, lonMin, ew);
         } else {
-            // snprintf(buf, sizeof(buf), "%02u#%02u NOFIX",
-            //          currentFileNum, static_cast<unsigned>(blockCount));
-            snprintf(buf, sizeof(buf), "%s, NO FIX", sd.status());
+            std::snprintf(buf, sizeof(buf), "%s, NO FIX", sd.status());
         }
         oled.setLine(0, buf);
 
-        float gpsHeading = static_cast<float>(txMsg.cog) / 100.0f;
-        float gpsSpeed = static_cast<float>(txMsg.sog) / 100.0f;
-        snprintf(buf, sizeof(buf), "Rumbo:%.1f Vel:%.1f", gpsHeading, gpsSpeed);
+        const float gpsHeading = static_cast<float>(gpsManager.cogCentis) / 100.0f;
+        const float gpsSpeed = static_cast<float>(gpsManager.sogCentis) / 100.0f;
+        std::snprintf(buf, sizeof(buf), "Rumbo:%.1f Vel:%.1f", gpsHeading, gpsSpeed);
         oled.setLine(1, buf);
 
-        float uncompHeading = imuManager.getHeadingDeg(false);
-        float compHeading = imuManager.getHeadingDeg(true);
-        snprintf(buf, sizeof(buf), "Unc:%.1f Comp:%.1f", uncompHeading, compHeading);
-        oled.setLine(2, buf);
+        // const float uncompHeading = imuManager.getHeadingDeg(false);
+        // const float compHeading = imuManager.getHeadingDeg(true);
+        // std::snprintf(buf, sizeof(buf), "Unc:%.1f Comp:%.1f", uncompHeading, compHeading);
+        // oled.setLine(2, buf);
 
-        snprintf(buf, sizeof(buf), "Roll:%.1f P:%.1f",
-                 imuManager.getRollDeg(true), imuManager.getPitchDeg(true));
-        oled.setLine(3, buf);
+        // std::snprintf(buf, sizeof(buf), "Roll:%.1f P:%.1f",
+        //               imuManager.getRollDeg(true), imuManager.getPitchDeg(true));
+        // oled.setLine(3, buf);
 
         oled.update();
     }
