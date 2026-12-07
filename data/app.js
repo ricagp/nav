@@ -71,6 +71,13 @@ let selected_wp_index = 0;
 let live_aliade_deg   = null;
 let wind_samples      = [];
 
+// Estado local del panel de waypoints (alidada y triangulación)
+let wayp_panel_opened = false;
+const brg_state = {
+    1: { locked: false, deg: null, lat_e7: null, lon_e7: null },
+    2: { locked: false, deg: null, lat_e7: null, lon_e7: null }
+};
+
 const theme_menu          = document.getElementById('theme_menu');
 const led                 = document.getElementById('led');
 const line_status_text_el = document.getElementById('line_status_text');
@@ -92,6 +99,21 @@ const line_sog_el         = document.getElementById('line_sog');
 const line_vmg_el         = document.getElementById('line_vmg');
 const line_aliade_live_el = document.getElementById('line_aliade_live');
 const line_heading_el     = document.getElementById('line_heading');
+
+// Referencias del panel de waypoints
+const wp_selected_name_el = document.getElementById('wp_selected_name');
+const wp_lat_deg_el       = document.getElementById('wp_lat_deg');
+const wp_lat_min_el       = document.getElementById('wp_lat_min');
+const wp_lon_deg_el       = document.getElementById('wp_lon_deg');
+const wp_lon_min_el       = document.getElementById('wp_lon_min');
+const wp_brg1_val_el      = document.getElementById('wp_brg1_val');
+const wp_brg1_fix_el      = document.getElementById('wp_brg1_fix');
+const btn_lock_brg1_el    = document.getElementById('btn_lock_brg1');
+const wp_dist_m_el        = document.getElementById('wp_dist_m');
+const wp_brg2_val_el      = document.getElementById('wp_brg2_val');
+const wp_brg2_fix_el      = document.getElementById('wp_brg2_fix');
+const btn_lock_brg2_el    = document.getElementById('btn_lock_brg2');
+const wp_brg2_dist_val_el = document.getElementById('wp_brg2_dist_val');
 
 const BEAUFORT_RANGES = {
     1:  { min: 0.0,  max: 4.0 },
@@ -181,7 +203,20 @@ if (saved_theme) {
 
 // Control de vistas tipo toggle según fila
 function toggle_view(target_view) {
+    const prev_view = active_view;
     active_view = (active_view === target_view) ? 'main' : target_view;
+
+    if (active_view === 'wayp' && prev_view !== 'wayp') {
+        wayp_panel_opened = true;
+        const target_idx = (typeof ui_state.target_id === 'number' && isFinite(ui_state.target_id) &&
+            ui_state.target_id >= 0 && ui_state.target_id <= 5)
+            ? Math.floor(ui_state.target_id)
+            : 0;
+        load_waypoint_into_editor(target_idx, true);
+    } else if (active_view !== 'wayp') {
+        wayp_panel_opened = false;
+    }
+
     render_view_state();
 }
 
@@ -250,24 +285,24 @@ function get_waypoint_pair(index) {
     };
 }
 
-// Calcula marcación (0..359º) y distancia en metros desde posición del barco al waypoint
-function compute_waypoint_bearing_and_distance(wp_lat_e7, wp_lon_e7) {
-    if (typeof tel_state.lat !== 'number' || typeof tel_state.lon !== 'number' ||
-        !isFinite(tel_state.lat) || !isFinite(tel_state.lon)) {
+// Calcula marcación (0..359º) y distancia en metros desde un origen (o posición del barco) a un destino
+function compute_bearing_and_distance_from(lat1_e7, lon1_e7, lat2_e7, lon2_e7) {
+    if (typeof lat1_e7 !== 'number' || typeof lon1_e7 !== 'number' ||
+        !isFinite(lat1_e7) || !isFinite(lon1_e7)) {
         return { bearing_deg: null, dist_m: null };
     }
-    if (typeof wp_lat_e7 !== 'number' || typeof wp_lon_e7 !== 'number' ||
-        !isFinite(wp_lat_e7) || !isFinite(wp_lon_e7) || (wp_lat_e7 === 0 && wp_lon_e7 === 0)) {
+    if (typeof lat2_e7 !== 'number' || typeof lon2_e7 !== 'number' ||
+        !isFinite(lat2_e7) || !isFinite(lon2_e7) || (lat2_e7 === 0 && lon2_e7 === 0)) {
         return { bearing_deg: null, dist_m: null };
     }
 
     const to_rad = (deg) => (deg * Math.PI) / 180;
     const to_deg = (rad) => (rad * 180) / Math.PI;
 
-    const lat1 = to_rad(tel_state.lat / 10000000);
-    const lon1 = to_rad(tel_state.lon / 10000000);
-    const lat2 = to_rad(wp_lat_e7 / 10000000);
-    const lon2 = to_rad(wp_lon_e7 / 10000000);
+    const lat1 = to_rad(lat1_e7 / 10000000);
+    const lon1 = to_rad(lon1_e7 / 10000000);
+    const lat2 = to_rad(lat2_e7 / 10000000);
+    const lon2 = to_rad(lon2_e7 / 10000000);
 
     const d_lat = lat2 - lat1;
     const d_lon = lon2 - lon1;
@@ -285,6 +320,134 @@ function compute_waypoint_bearing_and_distance(wp_lat_e7, wp_lon_e7) {
     const bearing_deg = normalize_deg_0_359(to_deg(Math.atan2(y, x)));
 
     return { bearing_deg, dist_m };
+}
+
+function compute_waypoint_bearing_and_distance(wp_lat_e7, wp_lon_e7) {
+    return compute_bearing_and_distance_from(tel_state.lat, tel_state.lon, wp_lat_e7, wp_lon_e7);
+}
+
+// Convierte lat/lon en 1e7 grados a { deg, min } con signo en grados
+function e7_to_signed_deg_min(val_e7, min_decimals = 3) {
+    if (typeof val_e7 !== 'number' || !isFinite(val_e7)) {
+        return { deg: '', min: '' };
+    }
+    const deg_float = val_e7 / 10000000;
+    const sign = deg_float < 0 ? -1 : 1;
+    const abs_deg = Math.abs(deg_float);
+    const scale = Math.pow(10, min_decimals);
+    let whole_deg = Math.floor(abs_deg);
+    let min_scaled = Math.round((abs_deg - whole_deg) * 60 * scale);
+    if (min_scaled >= 60 * scale) {
+        min_scaled = 0;
+        whole_deg += 1;
+    }
+    const signed_deg = sign * whole_deg;
+    const min_str = (min_scaled / scale).toFixed(min_decimals).padStart(min_decimals + 3, '0');
+    return { deg: String(signed_deg), min: min_str };
+}
+
+// Convierte { deg, min } (con signo en grados) a 1e7 grados
+function signed_deg_min_to_e7(deg_raw, min_raw) {
+    const deg_num = parseFloat(deg_raw);
+    const min_num = parseFloat(min_raw);
+    if (isNaN(deg_num) && isNaN(min_num)) return null;
+    const d = isNaN(deg_num) ? 0 : Math.trunc(deg_num);
+    const m = isNaN(min_num) ? 0 : Math.abs(min_num);
+    const sign = (d < 0 || Object.is(Math.trunc(deg_num), -0)) ? -1 : 1;
+    const decimal_deg = sign * (Math.abs(d) + (m / 60));
+    return Math.round(decimal_deg * 10000000);
+}
+
+function format_fix_coords_text(lat_e7, lon_e7) {
+    if (typeof lat_e7 !== 'number' || typeof lon_e7 !== 'number' ||
+        !isFinite(lat_e7) || !isFinite(lon_e7)) {
+        return '(-° --.-\'N · -° --.-\'E)';
+    }
+    const lat_str = format_line(lat_e7, 'LAT').replace(/<[^>]+>/g, '');
+    const lon_str = format_line(lon_e7, 'LON').replace(/<[^>]+>/g, '');
+    return `(${lat_str} · ${lon_str})`;
+}
+
+// Proyecta un punto desde (lat_e7, lon_e7) con marcación (deg) y distancia (metros)
+function destination_from_bearing_dist(lat_e7, lon_e7, bearing_deg, dist_m) {
+    if (typeof lat_e7 !== 'number' || typeof lon_e7 !== 'number' ||
+        !isFinite(lat_e7) || !isFinite(lon_e7) ||
+        typeof bearing_deg !== 'number' || !isFinite(bearing_deg) ||
+        typeof dist_m !== 'number' || !isFinite(dist_m)) {
+        return null;
+    }
+
+    const to_rad = (deg) => (deg * Math.PI) / 180;
+    const to_deg = (rad) => (rad * 180) / Math.PI;
+    const R = 6371000;
+    const delta = dist_m / R;
+    const theta = to_rad(bearing_deg);
+    const phi1 = to_rad(lat_e7 / 10000000);
+    const lambda1 = to_rad(lon_e7 / 10000000);
+
+    const sin_phi2 = Math.sin(phi1) * Math.cos(delta) + Math.cos(phi1) * Math.sin(delta) * Math.cos(theta);
+    const phi2 = Math.asin(Math.max(-1, Math.min(1, sin_phi2)));
+    const y = Math.sin(theta) * Math.sin(delta) * Math.cos(phi1);
+    const x = Math.cos(delta) - Math.sin(phi1) * Math.sin(sin_phi2);
+    const lambda2 = lambda1 + Math.atan2(y, x);
+
+    return {
+        lat_e7: Math.round(to_deg(phi2) * 10000000),
+        lon_e7: Math.round(to_deg(lambda2) * 10000000)
+    };
+}
+
+// Calcula intersección de dos semirrectas (p1 + t1*d1) y (p2 + t2*d2) en plano local (metros)
+function intersect_two_rays(lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_deg) {
+    if ([lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_deg].some(v => typeof v !== 'number' || !isFinite(v))) {
+        return null;
+    }
+
+    const to_rad = (deg) => (deg * Math.PI) / 180;
+    const lat0_rad = to_rad(((lat1_e7 + lat2_e7) / 2) / 10000000);
+    const m_per_deg_lat = 111132.92 - 559.82 * Math.cos(2 * lat0_rad) + 1.175 * Math.cos(4 * lat0_rad);
+    const m_per_deg_lon = 111412.84 * Math.cos(lat0_rad) - 93.5 * Math.cos(3 * lat0_rad);
+
+    const x1 = ((lon1_e7 - lon1_e7) / 10000000) * m_per_deg_lon;
+    const y1 = ((lat1_e7 - lat1_e7) / 10000000) * m_per_deg_lat;
+    const x2 = ((lon2_e7 - lon1_e7) / 10000000) * m_per_deg_lon;
+    const y2 = ((lat2_e7 - lat1_e7) / 10000000) * m_per_deg_lat;
+
+    const r1 = to_rad(brg1_deg);
+    const r2 = to_rad(brg2_deg);
+
+    // Rumbo 0° = Norte (+Y), 90° = Este (+X)
+    const dx1 = Math.sin(r1);
+    const dy1 = Math.cos(r1);
+    const dx2 = Math.sin(r2);
+    const dy2 = Math.cos(r2);
+
+    const det = dx1 * dy2 - dy1 * dx2;
+    if (Math.abs(det) < 1e-6) {
+        return null; // Líneas casi paralelas
+    }
+
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const t1 = (dx * dy2 - dy * dx2) / det;
+    const t2 = (dx * dy1 - dy * dx1) / det;
+
+    if (t1 < 0 || t2 < 0) {
+        return null; // Corte detrás de alguna marcación
+    }
+
+    const ix = x1 + t1 * dx1;
+    const iy = y1 + t1 * dy1;
+
+    const inter_lat_e7 = Math.round((lat1_e7 / 10000000 + iy / m_per_deg_lat) * 10000000);
+    const inter_lon_e7 = Math.round((lon1_e7 / 10000000 + ix / m_per_deg_lon) * 10000000);
+
+    return {
+        lat_e7: inter_lat_e7,
+        lon_e7: inter_lon_e7,
+        dist1_m: t1,
+        dist2_m: t2
+    };
 }
 
 // Función unificada de formateo usando nombres de campos C
@@ -675,56 +838,265 @@ function CliSendUI(uiState, isNewUserChange = true) {
     return false;
 }
 
-function format_waypoint_coords(lat_e7, lon_e7) {
-    if (typeof lat_e7 !== 'number' || typeof lon_e7 !== 'number' ||
-        !isFinite(lat_e7) || !isFinite(lon_e7) || (lat_e7 === 0 && lon_e7 === 0)) {
-        return `${format_line(null, 'LAT')} · ${format_line(null, 'LON')}`;
+// --- PANEL DE WAYPOINTS: CARGA, ALIDADA, TRIANGULACIÓN, SAVE Y SET TARGET ---
+function write_e7_to_coord_inputs(lat_e7, lon_e7) {
+    const has_coords = typeof lat_e7 === 'number' && typeof lon_e7 === 'number' &&
+        isFinite(lat_e7) && isFinite(lon_e7) && !(lat_e7 === 0 && lon_e7 === 0);
+
+    if (!has_coords) {
+        if (wp_lat_deg_el) wp_lat_deg_el.value = '';
+        if (wp_lat_min_el) wp_lat_min_el.value = '';
+        if (wp_lon_deg_el) wp_lon_deg_el.value = '';
+        if (wp_lon_min_el) wp_lon_min_el.value = '';
+        return;
     }
-    return `${format_line(lat_e7, 'LAT')} · ${format_line(lon_e7, 'LON')}`;
+
+    const lat_dm = e7_to_signed_deg_min(lat_e7, 3);
+    const lon_dm = e7_to_signed_deg_min(lon_e7, 3);
+
+    if (wp_lat_deg_el) wp_lat_deg_el.value = lat_dm.deg;
+    if (wp_lat_min_el) wp_lat_min_el.value = lat_dm.min;
+    if (wp_lon_deg_el) wp_lon_deg_el.value = lon_dm.deg;
+    if (wp_lon_min_el) wp_lon_min_el.value = lon_dm.min;
 }
 
-function render_waypoints_panel() {
-    const list_el = document.getElementById('wp_list');
-    if (!list_el) return;
+function load_waypoint_into_editor(index, init_brg1 = true) {
+    if (index < 0 || index > 5) return;
+    selected_wp_index = index;
 
-    document.querySelectorAll('#panel_wayp .wp_btn').forEach((btn) => {
-        btn.classList.toggle('active', Number(btn.dataset.wp) === selected_wp_index);
-    });
+    const wp = get_waypoint_pair(index);
+    write_e7_to_coord_inputs(wp.lat, wp.lon);
 
-    let html = '';
-    for (let i = 0; i < 6; i++) {
-        const wp = get_waypoint_pair(i);
-        const sel_cls = (i === selected_wp_index) ? ' class="selected"' : '';
-        html += `<tr${sel_cls} onclick="select_waypoint_slot(${i})">` +
-                `<td>WP${i} ${get_waypoint_name(i)}</td>` +
-                `<td>${format_waypoint_coords(wp.lat, wp.lon)}</td>` +
-                `</tr>`;
+    // Resetear BRG2 al cambiar/recargar waypoint
+    brg_state[2].locked = false;
+    brg_state[2].deg = null;
+    brg_state[2].lat_e7 = null;
+    brg_state[2].lon_e7 = null;
+
+    if (init_brg1) {
+        const { bearing_deg, dist_m } = compute_waypoint_bearing_and_distance(wp.lat, wp.lon);
+        if (typeof bearing_deg === 'number' && isFinite(bearing_deg)) {
+            brg_state[1].locked = true;
+            brg_state[1].deg = normalize_deg_0_359(bearing_deg);
+            brg_state[1].lat_e7 = tel_state.lat;
+            brg_state[1].lon_e7 = tel_state.lon;
+        } else {
+            brg_state[1].locked = false;
+            brg_state[1].deg = null;
+            brg_state[1].lat_e7 = null;
+            brg_state[1].lon_e7 = null;
+        }
+
+        if (wp_dist_m_el) {
+            wp_dist_m_el.value = (typeof dist_m === 'number' && isFinite(dist_m) && dist_m >= 0)
+                ? String(Math.round(dist_m))
+                : '';
+        }
     }
-    list_el.innerHTML = html;
+
+    render_waypoints_panel();
 }
 
 function select_waypoint_slot(index) {
     if (index < 0 || index > 5) return;
-    selected_wp_index = index;
-    ui_state.target_id = index;
+    load_waypoint_into_editor(index, true);
+}
+
+function copy_current_gps_to_wp() {
+    if (typeof tel_state.lat !== 'number' || typeof tel_state.lon !== 'number' ||
+        !isFinite(tel_state.lat) || !isFinite(tel_state.lon)) {
+        return;
+    }
+    write_e7_to_coord_inputs(tel_state.lat, tel_state.lon);
+}
+
+function toggle_lock_bearing(index) {
+    const st = brg_state[index];
+    if (!st) return;
+
+    if (st.locked) {
+        st.locked = false;
+    } else {
+        const current_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
+            ? normalize_deg_0_359(live_aliade_deg)
+            : null;
+        if (current_deg === null) return;
+        st.locked = true;
+        st.deg = current_deg;
+        st.lat_e7 = tel_state.lat;
+        st.lon_e7 = tel_state.lon;
+    }
+
+    render_waypoints_panel();
+}
+
+function compute_dynamic_brg2_distance() {
+    const b1 = brg_state[1];
+    const b2 = brg_state[2];
+
+    const brg2_deg = b2.locked
+        ? b2.deg
+        : ((typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
+            ? normalize_deg_0_359(live_aliade_deg)
+            : null);
+
+    const lat2_e7 = b2.locked ? b2.lat_e7 : tel_state.lat;
+    const lon2_e7 = b2.locked ? b2.lon_e7 : tel_state.lon;
+
+    if (!b1.locked || typeof b1.deg !== 'number' || !isFinite(b1.deg) ||
+        typeof b1.lat_e7 !== 'number' || !isFinite(b1.lat_e7) ||
+        typeof b1.lon_e7 !== 'number' || !isFinite(b1.lon_e7) ||
+        typeof brg2_deg !== 'number' || !isFinite(brg2_deg) ||
+        typeof lat2_e7 !== 'number' || !isFinite(lat2_e7) ||
+        typeof lon2_e7 !== 'number' || !isFinite(lon2_e7)) {
+        return null;
+    }
+
+    const hit = intersect_two_rays(
+        b1.lat_e7, b1.lon_e7, b1.deg,
+        lat2_e7, lon2_e7, brg2_deg
+    );
+
+    if (!hit || typeof hit.dist2_m !== 'number' || !isFinite(hit.dist2_m) || hit.dist2_m < 0) {
+        return null;
+    }
+    return hit.dist2_m;
+}
+
+function estimate_wp_from_brg1() {
+    const b1 = brg_state[1];
+    const dist_m = parseFloat(wp_dist_m_el ? wp_dist_m_el.value : '');
+    if (isNaN(dist_m) || dist_m < 0) return;
+
+    const brg_deg = b1.locked
+        ? b1.deg
+        : ((typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
+            ? normalize_deg_0_359(live_aliade_deg)
+            : null);
+
+    const origin_lat = b1.locked ? b1.lat_e7 : tel_state.lat;
+    const origin_lon = b1.locked ? b1.lon_e7 : tel_state.lon;
+
+    if (typeof brg_deg !== 'number' || !isFinite(brg_deg) ||
+        typeof origin_lat !== 'number' || !isFinite(origin_lat) ||
+        typeof origin_lon !== 'number' || !isFinite(origin_lon)) {
+        return;
+    }
+
+    const dest = destination_from_bearing_dist(origin_lat, origin_lon, brg_deg, dist_m);
+    if (!dest) return;
+
+    write_e7_to_coord_inputs(dest.lat_e7, dest.lon_e7);
+}
+
+function triangulate_wp() {
+    const b1 = brg_state[1];
+    const b2 = brg_state[2];
+
+    const brg1_deg = b1.locked ? b1.deg : null;
+    const brg2_deg = b2.locked
+        ? b2.deg
+        : ((typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
+            ? normalize_deg_0_359(live_aliade_deg)
+            : null);
+
+    const lat1_e7 = b1.locked ? b1.lat_e7 : null;
+    const lon1_e7 = b1.locked ? b1.lon_e7 : null;
+    const lat2_e7 = b2.locked ? b2.lat_e7 : tel_state.lat;
+    const lon2_e7 = b2.locked ? b2.lon_e7 : tel_state.lon;
+
+    const hit = intersect_two_rays(
+        lat1_e7, lon1_e7, brg1_deg,
+        lat2_e7, lon2_e7, brg2_deg
+    );
+    if (!hit) return;
+
+    write_e7_to_coord_inputs(hit.lat_e7, hit.lon_e7);
+}
+
+function save_selected_waypoint() {
+    const lat_e7 = signed_deg_min_to_e7(
+        wp_lat_deg_el ? wp_lat_deg_el.value : '',
+        wp_lat_min_el ? wp_lat_min_el.value : ''
+    );
+    const lon_e7 = signed_deg_min_to_e7(
+        wp_lon_deg_el ? wp_lon_deg_el.value : '',
+        wp_lon_min_el ? wp_lon_min_el.value : ''
+    );
+
+    if (lat_e7 === null || lon_e7 === null) return;
+
+    ui_state[`wp${selected_wp_index}_lat`] = lat_e7 | 0;
+    ui_state[`wp${selected_wp_index}_lon`] = lon_e7 | 0;
+
     render_waypoints_panel();
     render_dashboard();
     CliSendUI(ui_state, true);
 }
 
-function set_selected_waypoint() {
-    if (typeof tel_state.lat !== 'number' || typeof tel_state.lon !== 'number' ||
-        !isFinite(tel_state.lat) || !isFinite(tel_state.lon)) {
-        return;
-    }
-
-    ui_state[`wp${selected_wp_index}_lat`] = tel_state.lat | 0;
-    ui_state[`wp${selected_wp_index}_lon`] = tel_state.lon | 0;
+function set_selected_waypoint_target() {
     ui_state.target_id = selected_wp_index;
-
     render_waypoints_panel();
     render_dashboard();
     CliSendUI(ui_state, true);
+}
+
+function render_waypoints_panel() {
+    document.querySelectorAll('#panel_wayp .wp_btn').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.wp) === selected_wp_index);
+    });
+
+    if (wp_selected_name_el) {
+        wp_selected_name_el.textContent = `WP${selected_wp_index} ${get_waypoint_name(selected_wp_index)}`;
+    }
+
+    const live_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
+        ? normalize_deg_0_359(live_aliade_deg)
+        : null;
+
+    // BRG1
+    const b1 = brg_state[1];
+    const show_brg1 = b1.locked ? b1.deg : live_deg;
+    const fix1_lat = b1.locked ? b1.lat_e7 : tel_state.lat;
+    const fix1_lon = b1.locked ? b1.lon_e7 : tel_state.lon;
+    if (wp_brg1_val_el) {
+        wp_brg1_val_el.textContent = (typeof show_brg1 === 'number' && isFinite(show_brg1))
+            ? `${String(show_brg1).padStart(3, '0')}°`
+            : '---°';
+    }
+    if (wp_brg1_fix_el) {
+        wp_brg1_fix_el.textContent = format_fix_coords_text(fix1_lat, fix1_lon);
+    }
+    if (btn_lock_brg1_el) {
+        btn_lock_brg1_el.textContent = b1.locked ? 'Unlock' : 'Lock';
+        btn_lock_brg1_el.classList.toggle('active', b1.locked);
+    }
+
+    // BRG2
+    const b2 = brg_state[2];
+    const show_brg2 = b2.locked ? b2.deg : live_deg;
+    const fix2_lat = b2.locked ? b2.lat_e7 : tel_state.lat;
+    const fix2_lon = b2.locked ? b2.lon_e7 : tel_state.lon;
+    if (wp_brg2_val_el) {
+        wp_brg2_val_el.textContent = (typeof show_brg2 === 'number' && isFinite(show_brg2))
+            ? `${String(show_brg2).padStart(3, '0')}°`
+            : '---°';
+    }
+    if (wp_brg2_fix_el) {
+        wp_brg2_fix_el.textContent = format_fix_coords_text(fix2_lat, fix2_lon);
+    }
+    if (btn_lock_brg2_el) {
+        btn_lock_brg2_el.textContent = b2.locked ? 'Unlock' : 'Lock';
+        btn_lock_brg2_el.classList.toggle('active', b2.locked);
+    }
+
+    // Distancia dinámica asociada a BRG2
+    if (wp_brg2_dist_val_el) {
+        const d2 = compute_dynamic_brg2_distance();
+        wp_brg2_dist_val_el.textContent = (typeof d2 === 'number' && isFinite(d2))
+            ? String(Math.round(d2))
+            : '---';
+    }
 }
 
 function render_dashboard() {
@@ -927,27 +1299,73 @@ function connect() {
 
 connect();
 
-// --- SENSOR DE ORIENTACIÓN DEL MÓVIL (ALIDADA / TWA) ---
-function handle_orientation(event) {
+// --- SENSOR DE ORIENTACIÓN DEL MÓVIL (SOLO RUMBO ABSOLUTO / NORTE MAGNÉTICO) ---
+function handle_orientation(event, is_abs_listener = false) {
+    if (!event) return;
+
+    const has_ios_compass =
+        typeof event.webkitCompassHeading === 'number' && isFinite(event.webkitCompassHeading);
+    const is_android_absolute =
+        is_abs_listener === true || event.absolute === true;
+
+    // Descarta cualquier lectura que no esté referenciada al norte magnético real
+    if (!has_ios_compass && !is_android_absolute) {
+        return;
+    }
+
     let heading = null;
-    if (event.webkitCompassHeading !== undefined) {
+    if (has_ios_compass) {
         heading = event.webkitCompassHeading;
-    } else if (event.alpha !== null) {
+    } else if (typeof event.alpha === 'number' && isFinite(event.alpha)) {
         heading = 360 - event.alpha;
     }
 
-    if (heading !== null && !isNaN(heading)) {
+    if (heading !== null) {
         const norm = normalize_deg_0_359(heading);
-        live_aliade_deg = norm;
-        line_aliade_live_el.innerHTML = format_line(live_aliade_deg * 100, 'ALIADE_LIVE');
-        update_live_twa_readout();
+        if (live_aliade_deg !== norm) {
+            live_aliade_deg = norm;
+            if (line_aliade_live_el) {
+                line_aliade_live_el.innerHTML = format_line(live_aliade_deg * 100, 'ALIADE_LIVE');
+            }
+            update_live_twa_readout();
+            render_dashboard();
+        }
     }
 }
 
-if (window.isSecureContext) {
-    if ('ondeviceorientationabsolute' in window) {
-        window.addEventListener('deviceorientationabsolute', handle_orientation, true);
-    } else if (window.DeviceOrientationEvent) {
-        window.addEventListener('deviceorientation', handle_orientation, true);
-    }
+function handle_std_orientation(event) {
+    handle_orientation(event, false);
 }
+
+function handle_abs_orientation(event) {
+    handle_orientation(event, true);
+}
+
+async function init_compass_sensor() {
+    if (typeof window.DeviceOrientationEvent === 'undefined') {
+        return false;
+    }
+
+    if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+            const permission_state = await DeviceOrientationEvent.requestPermission();
+            if (permission_state !== 'granted') {
+                return false;
+            }
+        } catch (err) {
+            return false;
+        }
+    }
+
+    window.removeEventListener('deviceorientation', handle_std_orientation, true);
+    window.removeEventListener('deviceorientationabsolute', handle_abs_orientation, true);
+
+    if ('ondeviceorientationabsolute' in window) {
+        window.addEventListener('deviceorientationabsolute', handle_abs_orientation, true);
+    }
+    window.addEventListener('deviceorientation', handle_std_orientation, true);
+
+    return true;
+}
+
+init_compass_sensor();

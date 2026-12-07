@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test Brújula - ISHA</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --card: #1e293b;
+            --text: #f8fafc;
+            --muted: #94a3b8;
+            --accent: #38bdf8;
+            --ok: #22c55e;
+            --warn: #f59e0b;
+            --err: #ef4444;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 16px;
+        }
+        .card {
+            width: 100%;
+            max-width: 400px;
+            background: var(--card);
+            border-radius: 16px;
+            padding: 24px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+            text-align: center;
+        }
+        h1 {
+            font-size: 1.1rem;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-bottom: 20px;
+        }
+        .compass-box {
+            background: #0b1120;
+            border: 2px solid #334155;
+            border-radius: 12px;
+            padding: 24px 16px;
+            margin-bottom: 20px;
+        }
+        .heading-val {
+            font-size: 4rem;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+            color: var(--accent);
+            line-height: 1;
+        }
+        .heading-sub {
+            margin-top: 8px;
+            font-size: 0.9rem;
+            color: var(--muted);
+        }
+        button {
+            width: 100%;
+            padding: 14px;
+            font-size: 1rem;
+            font-weight: 700;
+            border: none;
+            border-radius: 10px;
+            background: var(--accent);
+            color: #0f172a;
+            cursor: pointer;
+            margin-bottom: 20px;
+        }
+        button:active { opacity: 0.85; }
+        .diag {
+            text-align: left;
+            background: #0b1120;
+            border-radius: 10px;
+            padding: 14px;
+            font-family: monospace;
+            font-size: 0.85rem;
+            line-height: 1.6;
+        }
+        .row {
+            display: flex;
+            justify-content: space-between;
+            border-bottom: 1px solid #1e293b;
+            padding: 4px 0;
+        }
+        .row:last-child { border-bottom: none; }
+        .badge-ok { color: var(--ok); font-weight: bold; }
+        .badge-err { color: var(--err); font-weight: bold; }
+        .badge-warn { color: var(--warn); font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1>Diagnóstico de Brújula</h1>
+
+    <div class="compass-box">
+        <div id="heading_display" class="heading-val">---º</div>
+        <div id="source_display" class="heading-sub">Esperando activación...</div>
+    </div>
+
+    <button id="btn_start" onclick="start_compass()">Activar Brújula</button>
+
+    <div class="diag">
+        <div class="row"><span>Origen:</span> <span id="d_origin">-</span></div>
+        <div class="row"><span>SecureContext:</span> <span id="d_secure">-</span></div>
+        <div class="row"><span>API Abs/Std:</span> <span id="d_api">-</span></div>
+        <div class="row"><span>Estado permiso:</span> <span id="d_perm">Pendiente</span></div>
+        <div class="row"><span>Eventos recibidos:</span> <span id="d_count">0</span></div>
+        <div class="row"><span>event.absolute:</span> <span id="d_abs">-</span></div>
+        <div class="row"><span>alpha / beta / gamma:</span> <span id="d_raw">-</span></div>
+    </div>
+</div>
+
+<script>
+    let event_count = 0;
+    let has_absolute_events = false;
+
+    const heading_el = document.getElementById('heading_display');
+    const source_el  = document.getElementById('source_display');
+    const d_origin   = document.getElementById('d_origin');
+    const d_secure   = document.getElementById('d_secure');
+    const d_api      = document.getElementById('d_api');
+    const d_perm     = document.getElementById('d_perm');
+    const d_count    = document.getElementById('d_count');
+    const d_abs      = document.getElementById('d_abs');
+    const d_raw      = document.getElementById('d_raw');
+
+    // Diagnóstico inicial del entorno
+    d_origin.textContent = window.location.origin;
+    d_secure.innerHTML = window.isSecureContext
+        ? '<span class="badge-ok">TRUE (Seguro)</span>'
+        : '<span class="badge-err">FALSE (HTTP Inseguro)</span>';
+
+    const has_abs_api = 'ondeviceorientationabsolute' in window;
+    const has_std_api = 'DeviceOrientationEvent' in window;
+    d_api.textContent = `${has_abs_api ? 'Sí' : 'No'} / ${has_std_api ? 'Sí' : 'No'}`;
+
+    function normalize_deg(deg) {
+        return ((Math.round(deg) % 360) + 360) % 360;
+    }
+
+    function on_orientation(event, is_abs_listener) {
+        // Si ya estamos recibiendo eventos absolutos reales, ignorar los relativos estándar
+        if (!is_abs_listener && has_absolute_events) {
+            return;
+        }
+        if (is_abs_listener && event.alpha !== null) {
+            has_absolute_events = true;
+        }
+
+        event_count++;
+        d_count.textContent = String(event_count);
+        d_abs.textContent = String(event.absolute);
+
+        const a = event.alpha !== null ? event.alpha.toFixed(1) : 'null';
+        const b = event.beta  !== null ? event.beta.toFixed(1)  : 'null';
+        const g = event.gamma !== null ? event.gamma.toFixed(1) : 'null';
+        d_raw.textContent = `${a} / ${b} / ${g}`;
+
+        let heading = null;
+        let src_label = '';
+
+        if (typeof event.webkitCompassHeading === 'number' && isFinite(event.webkitCompassHeading)) {
+            heading = event.webkitCompassHeading;
+            src_label = 'iOS webkitCompassHeading';
+        } else if (typeof event.alpha === 'number' && isFinite(event.alpha)) {
+            heading = 360 - event.alpha;
+            src_label = is_abs_listener
+                ? 'Android deviceorientationabsolute'
+                : `deviceorientation (abs=${event.absolute})`;
+        }
+
+        if (heading !== null) {
+            const norm = normalize_deg(heading);
+            heading_el.textContent = String(norm).padStart(3, '0') + 'º';
+            source_el.textContent = src_label;
+        } else {
+            source_el.textContent = 'Evento recibido pero alpha es null';
+        }
+    }
+
+    async function start_compass() {
+        if (!has_std_api) {
+            d_perm.innerHTML = '<span class="badge-err">No soportado</span>';
+            return;
+        }
+
+        // Permiso explícito (necesario en iOS, ignorado en Android)
+        if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+            try {
+                const res = await DeviceOrientationEvent.requestPermission();
+                d_perm.textContent = res;
+                if (res !== 'granted') return;
+            } catch (e) {
+                d_perm.innerHTML = '<span class="badge-err">Error permiso</span>';
+                return;
+            }
+        } else {
+            d_perm.innerHTML = '<span class="badge-ok">No requerido (Android)</span>';
+        }
+
+        window.removeEventListener('deviceorientation', handle_std, true);
+        window.removeEventListener('deviceorientationabsolute', handle_abs, true);
+
+        window.addEventListener('deviceorientation', handle_std, true);
+        if (has_abs_api) {
+            window.addEventListener('deviceorientationabsolute', handle_abs, true);
+        }
+
+        source_el.textContent = 'Escuchando sensores... gira el móvil';
+    }
+
+    function handle_std(e) { on_orientation(e, false); }
+    function handle_abs(e) { on_orientation(e, true); }
+
+    // Intento automático al cargar (sin bloqueo de isSecureContext)
+    start_compass();
+</script>
+
+</body>
+</html>

@@ -465,8 +465,22 @@ main {
     justify-content: flex-start;
     align-items: stretch;
     text-align: left;
-    padding: 12px;
-    gap: 10px;
+    padding: 10px;
+    gap: 6px;
+}
+
+#panel_wayp .slider_box {
+    padding: 4px 8px;
+    gap: 2px;
+    height: auto;
+}
+
+#panel_wayp .theme_btn {
+    padding: 5px 6px;
+}
+
+#panel_wayp .btn_tack {
+    padding: 8px;
 }
 
 .wp_bar {

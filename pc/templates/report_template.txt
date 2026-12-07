@@ -11,7 +11,7 @@
  Velocidad MÍNIMA            : {{ "%.1f"|format(min_speed) }} nudos (a las {{ min_speed_time }} Local)
 ==================================================
  FICHEROS GENERADOS:
-  -> {{ calib_csv_name }} ({{ calib_count }} registros)
+  -> {{ ui_csv_name }} ({{ ui_count }} registros)
   -> {{ imu_csv_name }} ({{ imu_count }} registros)
   -> {{ gps_raw_csv_name }} ({{ gps_count }} registros - completo)
   -> {{ gps_kml_name }} ({{ gps_clean_count }} puntos KML)
