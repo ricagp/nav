@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PoC Web Bluetooth ESP32</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 16px;
+      background: #111827;
+      color: #f9fafb;
+    }
+    .card {
+      background: #1f2937;
+      border: 1px solid #374151;
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    button {
+      padding: 10px 16px;
+      border-radius: 8px;
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+      background: #2563eb;
+      color: white;
+    }
+    button.secondary {
+      background: #4b5563;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    input {
+      flex: 1;
+      min-width: 180px;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #4b5563;
+      background: #111827;
+      color: #f9fafb;
+    }
+    .status {
+      font-weight: 700;
+      color: #fbbf24;
+    }
+    .status.ok {
+      color: #34d399;
+    }
+    #log {
+      background: #0b0f19;
+      border: 1px solid #374151;
+      border-radius: 8px;
+      padding: 10px;
+      height: 240px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      white-space: pre-wrap;
+    }
+    .kv {
+      margin-top: 6px;
+      font-size: 14px;
+      color: #d1d5db;
+    }
+  </style>
+</head>
+<body>
+  <h2>Prueba de Concepto: Web Bluetooth ↔ ESP32</h2>
+
+  <div class="card">
+    <div>Estado: <span id="status" class="status">Desconectado</span></div>
+    <div class="kv">Dispositivo: <span id="devName">-</span></div>
+    <div class="kv">Última notificación (contador): <span id="lastCounter">-</span></div>
+    <div class="row">
+      <button id="btnConnect">Conectar</button>
+      <button id="btnDisconnect" class="secondary" disabled>Desconectar</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div>Enviar mensaje al ESP32</div>
+    <div class="row">
+      <input id="msgInput" type="text" value="PING_BOAT" placeholder="Escribe un mensaje de prueba" />
+      <button id="btnSend" disabled>Enviar</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div>Registro de eventos</div>
+    <div id="log"></div>
+  </div>
+
+  <script>
+    const SERVICE_UUID     = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+    const NOTIFY_CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+    const WRITE_CHAR_UUID  = "1c95d5e3-d8f7-413a-bf3d-7a2e5d7be87e";
+
+    let bleDevice = null;
+    let gattServer = null;
+    let notifyChar = null;
+    let writeChar = null;
+
+    const elStatus = document.getElementById("status");
+    const elDevName = document.getElementById("devName");
+    const elLastCounter = document.getElementById("lastCounter");
+    const elBtnConnect = document.getElementById("btnConnect");
+    const elBtnDisconnect = document.getElementById("btnDisconnect");
+    const elBtnSend = document.getElementById("btnSend");
+    const elMsgInput = document.getElementById("msgInput");
+    const elLog = document.getElementById("log");
+
+    function log(msg) {
+      const time = new Date().toLocaleTimeString();
+      elLog.textContent += `[${time}] ${msg}\n`;
+      elLog.scrollTop = elLog.scrollHeight;
+    }
+
+    function setConnectedUI(connected, name = "-") {
+      elStatus.textContent = connected ? "Conectado" : "Desconectado";
+      elStatus.classList.toggle("ok", connected);
+      elDevName.textContent = name;
+      elBtnConnect.disabled = connected;
+      elBtnDisconnect.disabled = !connected;
+      elBtnSend.disabled = !connected;
+    }
+
+    function handleNotification(event) {
+      const dv = event.target.value;
+      if (dv.byteLength >= 4) {
+        const counter = dv.getUint32(0, true); // little-endian
+        elLastCounter.textContent = counter;
+        log(`RX Notificación: contador=${counter} (${dv.byteLength} bytes)`);
+      } else {
+        log(`RX Notificación (${dv.byteLength} bytes)`);
+      }
+    }
+
+    function onDisconnected() {
+      log("Conexión BLE cerrada");
+      setConnectedUI(false, bleDevice?.name || "-");
+      notifyChar = null;
+      writeChar = null;
+      gattServer = null;
+    }
+
+    async function connectBLE() {
+      if (!navigator.bluetooth) {
+        log("ERROR: navigator.bluetooth no disponible. Usa Chrome en Android sobre HTTPS.");
+        return;
+      }
+
+      try {
+        elStatus.textContent = "Buscando...";
+        log("Solicitando dispositivo BLE...");
+
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [SERVICE_UUID] }],
+          optionalServices: [SERVICE_UUID]
+        });
+
+        bleDevice.removeEventListener("gattserverdisconnected", onDisconnected);
+        bleDevice.addEventListener("gattserverdisconnected", onDisconnected);
+
+        log(`Conectando a '${bleDevice.name || "ESP32"}' (ID: ${bleDevice.id})...`);
+        gattServer = await bleDevice.gatt.connect();
+
+        const service = await gattServer.getPrimaryService(SERVICE_UUID);
+        notifyChar = await service.getCharacteristic(NOTIFY_CHAR_UUID);
+        writeChar = await service.getCharacteristic(WRITE_CHAR_UUID);
+
+        await notifyChar.startNotifications();
+        notifyChar.removeEventListener("characteristicvaluechanged", handleNotification);
+        notifyChar.addEventListener("characteristicvaluechanged", handleNotification);
+
+        setConnectedUI(true, bleDevice.name || "ESP32");
+        log("Conectado y suscrito a notificaciones.");
+      } catch (err) {
+        setConnectedUI(false, bleDevice?.name || "-");
+        log(`ERROR al conectar: ${err.message || err}`);
+      }
+    }
+
+    async function disconnectBLE() {
+      try {
+        if (notifyChar) {
+          await notifyChar.stopNotifications().catch(() => {});
+        }
+        if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+          bleDevice.gatt.disconnect();
+        }
+      } catch (err) {
+        log(`Aviso al desconectar: ${err.message || err}`);
+      } finally {
+        onDisconnected();
+      }
+    }
+
+    async function sendMessage() {
+      if (!writeChar) {
+        log("ERROR: Característica de escritura no disponible.");
+        return;
+      }
+      const text = elMsgInput.value.trim();
+      if (!text) return;
+
+      try {
+        const encoder = new TextEncoder();
+        const bytes = encoder.encode(text);
+        await writeChar.writeValue(bytes);
+        log(`TX Enviado (${bytes.length} bytes): "${text}"`);
+      } catch (err) {
+        log(`ERROR al enviar: ${err.message || err}`);
+      }
+    }
+
+    elBtnConnect.addEventListener("click", connectBLE);
+    elBtnDisconnect.addEventListener("click", disconnectBLE);
+    elBtnSend.addEventListener("click", sendMessage);
+    elMsgInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !elBtnSend.disabled) sendMessage();
+    });
+
+    log("Listo. Pulsa 'Conectar' para probar el enlace BLE.");
+  </script>
+</body>
+</html>

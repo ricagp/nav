@@ -1,8 +1,6 @@
 # Uso:
-#   python telemetria.py 20261206
-#   python telemetria.py telemetria/20261206
-
-# Uso:
+# .venv\Scripts\activate.bat
+# cd pc
 #   python telemetria.py 20261206
 #   python telemetria.py telemetria/20261206
 
@@ -85,6 +83,31 @@ def fmt_dec_eu(value: float, decimals: int) -> str:
     return f"{value:.{decimals}f}".replace(".", ",")
 
 
+def format_dmm(deg_value: float, is_lat: bool, eu_decimal: bool = False) -> str:
+    """
+    Convierte grados decimales a Grados y Minutos con décimas (DMM),
+    garantizando que los minutos estén siempre en [00.0, 59.9]:
+    Ejemplo latitud: 36° 43.1' N
+    Ejemplo longitud: 004° 21.8' W
+    """
+    hemi = ("N" if deg_value >= 0 else "S") if is_lat else ("E" if deg_value >= 0 else "W")
+    abs_deg = abs(deg_value)
+
+    degrees = int(abs_deg)
+    # Truncar/redondear a décimas de minuto evitando arrastre a 60.0
+    raw_minutes = (abs_deg - degrees) * 60.0
+    minutes = round(min(raw_minutes, 59.9), 1)
+    if minutes >= 60.0:
+        minutes = 59.9
+
+    deg_width = 2 if is_lat else 3
+    min_str = f"{minutes:04.1f}"
+    if eu_decimal:
+        min_str = min_str.replace(".", ",")
+
+    return f"{degrees:0{deg_width}d}° {min_str}' {hemi}"
+
+
 def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     r = 6371000.0
     d_lat = math.radians(lat2 - lat1)
@@ -159,6 +182,10 @@ def process_block(block: list[dict], current_total_nm: float, blocks_list: list[
         "init_lon": round(init_lon, 7),
         "final_lat": round(final_lat, 7),
         "final_lon": round(final_lon, 7),
+        "init_lat_dmm": format_dmm(init_lat, is_lat=True, eu_decimal=False),
+        "init_lon_dmm": format_dmm(init_lon, is_lat=False, eu_decimal=False),
+        "final_lat_dmm": format_dmm(final_lat, is_lat=True, eu_decimal=False),
+        "final_lon_dmm": format_dmm(final_lon, is_lat=False, eu_decimal=False),
         "max_v": round(max_v, 1),
         "mean_v": round(mean_v, 1),
         "dist_nm": round(dist_nm, 4),
@@ -199,8 +226,10 @@ def scale_ui_field_for_csv_eu(name: str, val: int) -> int | str:
     base_name = name.removeprefix("esp_").removeprefix("ui_")
     if base_name == "unix_time":
         return parse_utc_datetime_from_unix(val)
-    if base_name.endswith("_lat") or base_name.endswith("_lon") or base_name in ("lat", "lon"):
-        return fmt_dec_eu(val / 1e7, 7)
+    if base_name.endswith("_lat") or base_name == "lat":
+        return format_dmm(val / 1e7, is_lat=True, eu_decimal=True)
+    if base_name.endswith("_lon") or base_name == "lon":
+        return format_dmm(val / 1e7, is_lat=False, eu_decimal=True)
     if base_name in (
         "sog",
         "cog",
@@ -251,6 +280,78 @@ def export_ui_csv(ui_bin_path: str, ui_csv_path: str) -> int:
             count += 1
 
     return count
+
+
+def extract_waypoint_events_for_html(ui_bin_path: str) -> list[dict]:
+    """
+    Lee <base>_ui.bin (UiLogRecord de 148 B) y devuelve una lista de eventos de
+    waypoints (0..5): el valor inicial cuando aparece por primera vez y cada vez
+    que cambia (lat o lon) respecto al valor anterior.
+    """
+    if not os.path.isfile(ui_bin_path):
+        return []
+
+    rec_size = struct.calcsize(UI_REC_FMT)
+    last_coords_by_idx: dict[int, tuple[int, int]] = {}
+    events: list[dict] = []
+
+    with open(ui_bin_path, "rb") as f_ui:
+        rec_idx = 0
+        while True:
+            chunk = f_ui.read(rec_size)
+            if len(chunk) < rec_size:
+                break
+
+            values = struct.unpack(UI_REC_FMT, chunk)
+            row_map = dict(zip(UI_REC_FIELDS, values))
+            hora_local = (
+                parse_local_time_from_unix(row_map["ui_unix_time"])
+                or parse_local_time_from_unix(row_map["esp_unix_time"])
+                or "N/A"
+            )
+
+            for wp_i in range(6):
+                lat_val = int(row_map[f"ui_wp{wp_i}_lat"])
+                lon_val = int(row_map[f"ui_wp{wp_i}_lon"])
+
+                if lat_val == 0 and lon_val == 0 and wp_i not in last_coords_by_idx:
+                    continue
+
+                lat_deg = round(lat_val / 1e7, 7)
+                lon_deg = round(lon_val / 1e7, 7)
+
+                if not (-90.0 <= lat_deg <= 90.0 and -180.0 <= lon_deg <= 180.0):
+                    continue
+
+                prev_coords = last_coords_by_idx.get(wp_i)
+                current_coords = (lat_val, lon_val)
+
+                if prev_coords is None:
+                    event_type = "inicial"
+                elif current_coords != prev_coords:
+                    event_type = "cambio"
+                else:
+                    continue
+
+                last_coords_by_idx[wp_i] = current_coords
+
+                if lat_val == 0 and lon_val == 0:
+                    continue
+
+                events.append({
+                    "index": wp_i,
+                    "event": event_type,
+                    "hora": hora_local,
+                    "lat": lat_deg,
+                    "lon": lon_deg,
+                    "lat_dmm": format_dmm(lat_deg, is_lat=True, eu_decimal=False),
+                    "lon_dmm": format_dmm(lon_deg, is_lat=False, eu_decimal=False),
+                    "registro": rec_idx,
+                })
+
+            rec_idx += 1
+
+    return events
 
 
 def analyze_and_export_telemetry(base_filename: str) -> None:
@@ -312,13 +413,11 @@ def analyze_and_export_telemetry(base_filename: str) -> None:
 
     blocks_for_html: list[dict] = []
 
-    # 1. Procesar fichero UI (<base>_ui.bin -> resultados/<base>_ui.csv)
     if has_ui:
         ui_count = export_ui_csv(ui_filename, ui_csv_name)
     else:
         print(f"[AVISO] No se encontró '{ui_filename}'; se omite '{ui_csv_name}'.")
 
-    # 2. Procesar fichero TEL (<base>_tel.bin -> MsgTelemetry de 64 B por registro)
     if has_tel:
         tel_rec_size = struct.calcsize(TEL_FMT)
         with open(tel_filename, "rb") as f_tel, \
@@ -412,8 +511,8 @@ def analyze_and_export_telemetry(base_filename: str) -> None:
                 writer_raw.writerow([
                     millis,
                     display_time,
-                    fmt_dec_eu(lat_deg, 7),
-                    fmt_dec_eu(lon_deg, 7),
+                    format_dmm(lat_deg, is_lat=True, eu_decimal=True),
+                    format_dmm(lon_deg, is_lat=False, eu_decimal=True),
                     fmt_dec_eu(speed_knots, 2),
                     fmt_dec_eu(course_deg, 2),
                     valid,
@@ -473,6 +572,8 @@ def analyze_and_export_telemetry(base_filename: str) -> None:
     if max_speed < 0.0:
         max_speed = 0.0
 
+    waypoints_events = extract_waypoint_events_for_html(ui_filename) if has_ui else []
+
     script_templates = os.path.join(os.path.dirname(os.path.abspath(__file__)), dir_templates)
     template_search_path = script_templates if os.path.isdir(script_templates) else dir_templates
     env = Environment(loader=FileSystemLoader(template_search_path))
@@ -489,6 +590,7 @@ def analyze_and_export_telemetry(base_filename: str) -> None:
     rendered_html = html_template.render(
         base_filename=clean_base,
         blocks_json=json.dumps(blocks_for_html),
+        waypoints_json=json.dumps(waypoints_events),
     )
     with open(gps_html_name, "w", encoding="utf-8") as f_html:
         f_html.write(rendered_html)

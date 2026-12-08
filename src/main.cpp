@@ -1,328 +1,127 @@
 #include <Arduino.h>
-//#include <math.h>
+#include <NimBLEDevice.h>
+#include <stdint.h>
+#include <string>
 #include <string.h>
-//#include "SensorTypes.h"
 
-//NavState g_NavState;
+// UUIDs de prueba (mantén los mismos que en el index.html)
+static constexpr const char* SERVICE_UUID     = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+static constexpr const char* NOTIFY_CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8"; // ESP32 -> Móvil
+static constexpr const char* WRITE_CHAR_UUID  = "1c95d5e3-d8f7-413a-bf3d-7a2e5d7be87e"; // Móvil -> ESP32
+static constexpr const char* DEVICE_NAME      = "ISHA_BLE_PoC";
 
-#include "MicroSdManager.h"
-//#include "NavStorage.h"
-//#include "ImuManager.h"
-#include "ImuManagerLsm303.h"
-#include "GpsManagerNeo6m.h"
-#include "Ssd1306Manager.h"
-#include "WebServerManager.h"
-#include "NavManager.h"
+static NimBLEServer*         g_server        = nullptr;
+static NimBLECharacteristic* g_notifyChar    = nullptr;
+static NimBLECharacteristic* g_writeChar     = nullptr;
+static volatile bool      g_deviceConnected = false;
+static volatile bool      g_oldConnected  = false;
+static uint32_t           g_counter       = 0;
+static unsigned long      g_lastNotifyMs  = 0;
 
-//---
-MicroSdManager sd(5);
-//NavStorage navStorage(sd);
-Lsm303Manager imuLsm303(Wire);
-ImuManager& imuManager = imuLsm303;
-GpsManagerNeo6m gpsNeo6m(Serial2);
-GpsManager& gpsManager = gpsNeo6m;
-Ssd1306Manager oled(0x3C);
-WebServerManager webServerManager;
-
-static bool sendBinaryToClients(const uint8_t* data, size_t length) {
-    if (data == nullptr || length == 0) {
-        return false;
-    }
-    webServerManager.broadcastBinary(data, length);
-    return true;
-}
-
-NavManager navManager(&sendBinaryToClients, sd);
-
-void EspRecvMsg(const uint8_t* data, size_t length) {
-    if (data == nullptr || length < sizeof(uint32_t)) {
-        Serial.printf("[ERR][WS] Trama vacia o demasiado corta (len=%u)\n",
-                      static_cast<unsigned>(length));
-        return;
+class PoCServerCallbacks : public NimBLEServerCallbacks {
+    void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
+        (void)pServer;
+        (void)connInfo;
+        g_deviceConnected = true;
+        Serial.println("[BLE][NimBLE] Cliente conectado");
     }
 
-    uint32_t msgId = 0u;
-    std::memcpy(&msgId, data, sizeof(msgId));
-
-    if (is_msg_ui(msgId)) {
-        if (length != sizeof(MsgUI)) {
-            Serial.printf("[ERR][WS] MsgUI con tamano inadecuado: %u bytes (esperados %u)\n",
-                          static_cast<unsigned>(length),
-                          static_cast<unsigned>(sizeof(MsgUI)));
-            return;
-        }
-        navManager.SrvRecvUI(data, length);
-    } else if (is_msg_tel(msgId)) {
-        Serial.printf("[ERR][WS] Mensaje de telemetria no esperado desde cliente (len=%u)\n",
-                      static_cast<unsigned>(length));
-    } else {
-        Serial.printf("[ERR][WS] msg_id no reconocido: 0x%08X (len=%u)\n",
-                      static_cast<unsigned>(msgId),
-                      static_cast<unsigned>(length));
+    void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) override {
+        (void)pServer;
+        (void)connInfo;
+        (void)reason;
+        g_deviceConnected = false;
+        Serial.println("[BLE][NimBLE] Cliente desconectado");
     }
-}
-
-//------------------------------- fichero de configuracion
-
-#include <LittleFS.h>
-#include <cctype>
-#include <cstdlib>
-#include <cstring>
-
-namespace { // namespace anónimo: visible solo dentro de este .cpp
-
-enum class Section {
-    None,
-    WebServer,
-    Waypoints
 };
 
-void trimInPlace(char* str) {
-    if (!str) return;
-
-    char* start = str;
-    while (*start && std::isspace(static_cast<unsigned char>(*start))) {
-        ++start;
-    }
-    if (start != str) {
-        std::memmove(str, start, std::strlen(start) + 1);
-    }
-
-    size_t len = std::strlen(str);
-    while (len > 0 && std::isspace(static_cast<unsigned char>(str[len - 1]))) {
-        str[--len] = '\0';
-    }
-}
-
-int32_t parseInt32(const char* val) {
-    return static_cast<int32_t>(std::strtol(val, nullptr, 10));
-}
-
-} // namespace
-
-bool loadConfigFile(const char* path, WebServerManager& webServerManager, NavManager& navManager) {
-    File file = LittleFS.open(path, "r");
-    if (!file) {
-        return false;
-    }
-
-    Section currentSection = Section::None;
-    char lineBuffer[128];
-
-    int32_t wpLat[6] = {0};
-    int32_t wpLon[6] = {0};
-    bool wpSet[6]    = {false};
-
-    while (file.available()) {
-        int len = file.readBytesUntil('\n', lineBuffer, sizeof(lineBuffer) - 1);
-        if (len < 0) len = 0;
-        lineBuffer[len] = '\0';
-
-        if (len > 0 && lineBuffer[len - 1] == '\r') {
-            lineBuffer[--len] = '\0';
+class PoCWriteCallbacks : public NimBLECharacteristicCallbacks {
+    void onWrite(NimBLECharacteristic* pCharacteristic, NimBLEConnInfo& connInfo) override {
+        (void)connInfo;
+        std::string rxValue = pCharacteristic->getValue();
+        size_t len = rxValue.length();
+        if (len == 0) {
+            Serial.println("[BLE][NimBLE][RX] Escritura vacia");
+            return;
         }
 
-        trimInPlace(lineBuffer);
-        if (lineBuffer[0] == '\0' || lineBuffer[0] == '#' || lineBuffer[0] == ';') {
-            continue;
+        const uint8_t* raw = reinterpret_cast<const uint8_t*>(rxValue.data());
+        Serial.printf("[BLE][NimBLE][RX] Recibidos %u bytes | Texto: %.*s\n",
+                      static_cast<unsigned>(len),
+                      static_cast<int>(len),
+                      rxValue.c_str());
+
+        Serial.print("[BLE][NimBLE][RX] HEX: ");
+        for (size_t i = 0; i < len; ++i) {
+            Serial.printf("%02X ", raw[i]);
         }
-
-        if (lineBuffer[0] == '[') {
-            char* endBracket = std::strchr(lineBuffer, ']');
-            if (endBracket != nullptr) {
-                *endBracket = '\0';
-                char* secName = lineBuffer + 1;
-                trimInPlace(secName);
-
-                if (std::strcmp(secName, "WebServer") == 0) {
-                    currentSection = Section::WebServer;
-                } else if (std::strcmp(secName, "Waypoints") == 0) {
-                    currentSection = Section::Waypoints;
-                } else {
-                    currentSection = Section::None;
-                }
-            }
-            continue;
-        }
-
-        char* eq = std::strchr(lineBuffer, '=');
-        if (eq == nullptr) {
-            continue;
-        }
-
-        *eq = '\0';
-        char* key = lineBuffer;
-        char* val = eq + 1;
-        trimInPlace(key);
-        trimInPlace(val);
-
-        if (currentSection == Section::WebServer) {
-            if (std::strcmp(key, "ssid") == 0) {
-                std::strncpy(webServerManager.ssid, val, sizeof(webServerManager.ssid) - 1);
-                webServerManager.ssid[sizeof(webServerManager.ssid) - 1] = '\0';
-            } else if (std::strcmp(key, "password") == 0) {
-                std::strncpy(webServerManager.password, val, sizeof(webServerManager.password) - 1);
-                webServerManager.password[sizeof(webServerManager.password) - 1] = '\0';
-            } else if (std::strcmp(key, "tx_power") == 0) {
-                webServerManager.txPower = std::atoi(val);
-            } else if (std::strcmp(key, "ip") == 0) {
-                std::strncpy(webServerManager.ip, val, sizeof(webServerManager.ip) - 1);
-                webServerManager.ip[sizeof(webServerManager.ip) - 1] = '\0';
-            } else if (std::strcmp(key, "gateway") == 0) {
-                std::strncpy(webServerManager.gateway, val, sizeof(webServerManager.gateway) - 1);
-                webServerManager.gateway[sizeof(webServerManager.gateway) - 1] = '\0';
-            } else if (std::strcmp(key, "subnet") == 0) {
-                std::strncpy(webServerManager.subnet, val, sizeof(webServerManager.subnet) - 1);
-                webServerManager.subnet[sizeof(webServerManager.subnet) - 1] = '\0';
-            }
-        } else if (currentSection == Section::Waypoints) {
-            if (std::strcmp(key, "wp0_lat") == 0)      { wpLat[0] = parseInt32(val); wpSet[0] = true; }
-            else if (std::strcmp(key, "wp0_lon") == 0) { wpLon[0] = parseInt32(val); wpSet[0] = true; }
-            else if (std::strcmp(key, "wp1_lat") == 0) { wpLat[1] = parseInt32(val); wpSet[1] = true; }
-            else if (std::strcmp(key, "wp1_lon") == 0) { wpLon[1] = parseInt32(val); wpSet[1] = true; }
-            else if (std::strcmp(key, "wp2_lat") == 0) { wpLat[2] = parseInt32(val); wpSet[2] = true; }
-            else if (std::strcmp(key, "wp2_lon") == 0) { wpLon[2] = parseInt32(val); wpSet[2] = true; }
-            else if (std::strcmp(key, "wp3_lat") == 0) { wpLat[3] = parseInt32(val); wpSet[3] = true; }
-            else if (std::strcmp(key, "wp3_lon") == 0) { wpLon[3] = parseInt32(val); wpSet[3] = true; }
-            else if (std::strcmp(key, "wp4_lat") == 0) { wpLat[4] = parseInt32(val); wpSet[4] = true; }
-            else if (std::strcmp(key, "wp4_lon") == 0) { wpLon[4] = parseInt32(val); wpSet[4] = true; }
-            else if (std::strcmp(key, "wp5_lat") == 0) { wpLat[5] = parseInt32(val); wpSet[5] = true; }
-            else if (std::strcmp(key, "wp5_lon") == 0) { wpLon[5] = parseInt32(val); wpSet[5] = true; }
-        }
+        Serial.println();
     }
-
-    for (uint8_t i = 0; i < 6; ++i) {
-        if (wpSet[i]) {
-            navManager.setWaypoint(i, wpLat[i], wpLon[i]);
-        }
-    }
-
-    file.close();
-    return true;
-}
-
-
-//------------------------------ setup
+};
 
 void setup() {
     Serial.begin(115200);
-    Wire.begin();
-    delay(1000);
-    Serial.println("\n--- INICIANDO SISTEMA DE TELEMETRÍA MARINA ESP32 ---");
+    delay(500);
+    Serial.println("\n--- INICIANDO POC NIMBLE ESP32 ---");
 
-    oled.begin();
-    oled.setLine(0, "Iniciando sistema...");
-    oled.setLine(1, "Espere por favor...");
-    oled.update();
+    NimBLEDevice::init(DEVICE_NAME);
+    // Opcional: ajustar potencia TX BLE
+    // NimBLEDevice::setPower(ESP_PWR_LVL_P3);
 
-    if (!LittleFS.begin()) {
-        Serial.println("[WARN] No se pudo montar LittleFS.");
-    } else {
-        if (loadConfigFile("/config.ini", webServerManager, navManager)) {
-            Serial.println("[CFG] Configuración cargada desde /config.ini.");
-        } else {
-            Serial.println("[WARN] No se pudo leer /config.ini; se usan valores por defecto.");
-        }
-        // LittleFS.end(); // Descomentar si se desea desmontar el FS tras leer la configuración
-    }
+    g_server = NimBLEDevice::createServer();
+    g_server->setCallbacks(new PoCServerCallbacks());
 
-    sd.begin();
+    NimBLEService* service = g_server->createService(SERVICE_UUID);
 
-    if (!imuManager.begin()) {
-        Serial.println("[ERROR] No se pudo detectar el sensor LSM303.");
-    } else {
-        Serial.println("[IMU] Sensor LSM303 inicializado y calibrado correctamente.");
-    }
+    // Característica de notificación (ESP32 -> Móvil)
+    g_notifyChar = service->createCharacteristic(
+        NOTIFY_CHAR_UUID,
+        NIMBLE_PROPERTY::NOTIFY
+    );
 
-    webServerManager.setOnBinaryReceive(EspRecvMsg);
-    if (!webServerManager.begin()) {
-        Serial.println("[ERROR] Fallo al iniciar WebServerManager / LittleFS.");
-    }
+    // Característica de escritura (Móvil -> ESP32)
+    g_writeChar = service->createCharacteristic(
+        WRITE_CHAR_UUID,
+        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
+    );
+    g_writeChar->setCallbacks(new PoCWriteCallbacks());
 
-    gpsManager.begin(16, 17, 9600);
-    Serial.println("[GPS] GpsManager iniciado. Esperando cobertura de satélites...");
+    //service->start();
 
-    oled.setLine(0, "Sistema Listo");
-    oled.setLine(1, sd.isMounted() ? "Buscando GPS..." : "Error tarjeta SD");
-    oled.update();
+    NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
+    advertising->addServiceUUID(SERVICE_UUID);
+    advertising->enableScanResponse(true);
+    advertising->start();
 
-    Serial.println("--- SISTEMA LISTO Y EN BUCLE DE ADQUISICIÓN ---\n");
+    Serial.printf("[BLE][NimBLE] Anunciando '%s' con servicio %s\n", DEVICE_NAME, SERVICE_UUID);
 }
 
-//------------------------------
-
-#ifndef DISPLAY_INTERVAL_MS
-#define DISPLAY_INTERVAL_MS 250UL
-#endif
-
-#ifndef DEBUG_GPS
-#define DEBUG_GPS 0
-#endif
-
-namespace {
-constexpr unsigned long REFRESH_INTERVAL_MS = static_cast<unsigned long>(DISPLAY_INTERVAL_MS);
-unsigned long lastDisplayMillis = 0UL;
-} // namespace
-
 void loop() {
-    const uint32_t currentMillis = millis();
+    const unsigned long now = millis();
 
-    webServerManager.update();
-
-    if (gpsManager.update()) {
-        if (gpsManager.hasFix() && gpsManager.unixTime > 0u) {
-            navManager.SetDate(gpsManager.unixTime);
-        }
-
-        navManager.setGpsData(currentMillis, gpsManager);
-
-#if DEBUG_GPS
-        Serial.printf("[LOG] GPS Trama recibida | Hora cs: %u | Estado: %c\n",
-                      gpsManager.lastGpsTimeCentis(), gpsManager.hasFix() ? 'A' : 'V');
-#endif
+    // Al desconectarse, reanunciar para permitir reconexión
+    if (!g_deviceConnected && g_oldConnected) {
+        delay(200);
+        NimBLEDevice::startAdvertising();
+        Serial.println("[BLE][NimBLE] Advertising reiniciado");
+        g_oldConnected = false;
     }
 
-    if (imuManager.update()) {
-        navManager.setImuData(currentMillis, imuManager);
+    if (g_deviceConnected && !g_oldConnected) {
+        g_oldConnected = true;
     }
 
-    navManager.loop(currentMillis);
+    // Envío periódico de prueba cada 1000 ms (contador uint32_t en little-endian)
+    if (g_deviceConnected && (now - g_lastNotifyMs >= 1000UL)) {
+        g_lastNotifyMs = now;
+        g_counter++;
 
-    if (currentMillis - lastDisplayMillis >= REFRESH_INTERVAL_MS) {
-        lastDisplayMillis = currentMillis;
+        uint8_t payload[4];
+        memcpy(payload, &g_counter, sizeof(g_counter));
 
-        char buf[32];
+        g_notifyChar->setValue(payload, sizeof(payload));
+        g_notifyChar->notify();
 
-        if (gpsManager.hasFix()) {
-            const float latDeg = static_cast<float>(gpsManager.latE7) / 10000000.0f;
-            const float lonDeg = static_cast<float>(gpsManager.lonE7) / 10000000.0f;
-
-            const char ns = (latDeg >= 0.0f) ? 'N' : 'S';
-            const char ew = (lonDeg >= 0.0f) ? 'E' : 'W';
-
-            const float latMin = std::fabs(latDeg - static_cast<float>(static_cast<int>(latDeg))) * 60.0f;
-            const float lonMin = std::fabs(lonDeg - static_cast<float>(static_cast<int>(lonDeg))) * 60.0f;
-
-            std::snprintf(buf, sizeof(buf), "%s %.1f%c %.1f%c", sd.status(), latMin, ns, lonMin, ew);
-        } else {
-            std::snprintf(buf, sizeof(buf), "%s, NO FIX", sd.status());
-        }
-        oled.setLine(0, buf);
-
-        const float gpsHeading = static_cast<float>(gpsManager.cogCentis) / 100.0f;
-        const float gpsSpeed = static_cast<float>(gpsManager.sogCentis) / 100.0f;
-        std::snprintf(buf, sizeof(buf), "Rumbo:%.1f Vel:%.1f", gpsHeading, gpsSpeed);
-        oled.setLine(1, buf);
-
-        // const float uncompHeading = imuManager.getHeadingDeg(false);
-        // const float compHeading = imuManager.getHeadingDeg(true);
-        // std::snprintf(buf, sizeof(buf), "Unc:%.1f Comp:%.1f", uncompHeading, compHeading);
-        // oled.setLine(2, buf);
-
-        // std::snprintf(buf, sizeof(buf), "Roll:%.1f P:%.1f",
-        //               imuManager.getRollDeg(true), imuManager.getPitchDeg(true));
-        // oled.setLine(3, buf);
-
-        oled.update();
+        Serial.printf("[BLE][NimBLE][TX] Notificado contador = %lu\n", static_cast<unsigned long>(g_counter));
     }
 }
