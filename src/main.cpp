@@ -5,7 +5,8 @@
 
 //NavState g_NavState;
 
-#include "MicroSdManager.h"
+//#include "MicroSdManager.h"
+#include "sd/e32driver_sd.h"
 //#include "NavStorage.h"
 //#include "ImuManager.h"
 #include "ImuManagerLsm303.h"
@@ -16,7 +17,7 @@
 #include "NavManager.h"
 
 //---
-MicroSdManager sd(5);
+DriverSd sd(5);
 //NavStorage navStorage(sd);
 Lsm303Manager imuLsm303(Wire);
 ImuManager& imuManager = imuLsm303;

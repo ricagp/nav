@@ -1,6 +1,10 @@
+#pragma once
+
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
-#include "MicroSdManager.h"
+#include <ctime>
+#include "sd/e32driver_sd.h"
 #include "GpsManager.h"
 #include "ImuManager.h"
 
@@ -36,12 +40,12 @@ struct MsgUI {
   int32_t  wp2_lat;       // Campo 20: waypoint 2 - latitud en grados decimales × 1e7 (negativo = S)
   int32_t  wp2_lon;       // Campo 21: waypoint 2 - longitud en grados decimales × 1e7 (negativo = W)
   int32_t  wp3_lat;       // Campo 22: waypoint 3 - latitud en grados decimales × 1e7 (negativo = S)
-  int32_t  wp3_lon;       // Campo_23: waypoint_3 - longitud en grados decimales ×_1e7 (negativo = W)
+  int32_t  wp3_lon;       // Campo 23: waypoint 3 - longitud en grados decimales × 1e7 (negativo = W)
   int32_t  wp4_lat;       // Campo 24: waypoint 4 - latitud en grados decimales × 1e7 (negativo = S)
   int32_t  wp4_lon;       // Campo 25: waypoint 4 - longitud en grados decimales × 1e7 (negativo = W)
   int32_t  wp5_lat;       // Campo 26: waypoint 5 - latitud en grados decimales × 1e7 (negativo = S)
   int32_t  wp5_lon;       // Campo 27: waypoint 5 - longitud en grados decimales × 1e7 (negativo = W)
-  int32_t  secs_start;  // Campo 28: segundos para la salida cuando suena la bocina de 10', 5' 1' o 0"
+  int32_t  secs_start;    // Campo 28: segundos para la salida cuando suena la bocina de 10', 5' 1' o 0"
   uint32_t tack_flags;    // Campo 29: bits 0..1 = bordo/amura (0=desconocido, 1=babor, 2=estribor), bits 2..31 = flags de estado
   int32_t  twa;           // Campo 30: dirección (Ángulo) del viento verdadera del cliente en grados × 100
   int32_t  tws;           // Campo 31: velocidad (Speed) del viento verdadera del cliente en nudos × 100
@@ -82,7 +86,7 @@ public:
     using SendCallback = bool (*)(const uint8_t* data, size_t length);
 
     explicit NavManager(SendCallback srv2Cli,
-                        MicroSdManager& sdManager,
+                        DriverSd& sdManager,
                         uint32_t telPeriodMs = 250u,
                         uint32_t sdPeriodMs = 1000u)
         : _srv2Cli(srv2Cli),
@@ -113,10 +117,34 @@ public:
     void setWaypoint(uint8_t index, int32_t latE7, int32_t lonE7);
 
 private:
+    template <typename T>
+    bool readLastRecord(File& file, T& outRecord) {
+        if (!file || file.size() < sizeof(T)) {
+            return false;
+        }
+        const size_t pos = file.size() - sizeof(T);
+        if (!file.seek(pos)) {
+            return false;
+        }
+        return file.read(reinterpret_cast<uint8_t*>(&outRecord), sizeof(T)) == sizeof(T);
+    }
+
+    template <typename T>
+    size_t writePacket(File& file, const T& packet, bool shouldFlush) {
+        if (!file) {
+            return 0u;
+        }
+        const size_t written = file.write(reinterpret_cast<const uint8_t*>(&packet), sizeof(T));
+        if (written == sizeof(T) && shouldFlush) {
+            _sdManager.flush(file);
+        }
+        return written;
+    }
+
     bool appendUiRecordToSd();
 
     SendCallback _srv2Cli;
-    MicroSdManager& _sdManager;
+    DriverSd& _sdManager;
     uint32_t _telPeriodMs;
     uint32_t _sdPeriodMs;
     MsgTelemetry _lastTel;
@@ -161,7 +189,7 @@ bool NavManager::SetDate(uint32_t unixTime) {
         File uiReadFile = _sdManager.open(_uiFilePath, FILE_READ);
         if (uiReadFile) {
             UiLogRecord lastRecord{};
-            if (_sdManager.readLastRecord<UiLogRecord>(uiReadFile, lastRecord)) {
+            if (readLastRecord<UiLogRecord>(uiReadFile, lastRecord)) {
                 _lastUI = lastRecord.ui;
                 _lastUI.msg_id |= 0x80000000u; // Asegura flag de tipo UI
                 const uint16_t restoredTxId = get_tx_id(_lastUI.msg_id);
@@ -265,7 +293,7 @@ void NavManager::loop(uint32_t nowMs) {
         if (_lastSdLogMs == 0u || (nowMs - _lastSdLogMs) >= _sdPeriodMs) {
             const uint32_t nextWriteCount = _telWriteCount + 1u;
             const bool shouldFlush = (nextWriteCount % 64u) == 0u;
-            const size_t written = _sdManager.writePacket<MsgTelemetry>(_telFile, _lastTel, shouldFlush);
+            const size_t written = writePacket<MsgTelemetry>(_telFile, _lastTel, shouldFlush);
             if (written == sizeof(_lastTel)) {
                 _telWriteCount = nextWriteCount;
                 _lastSdLogMs = nowMs;
@@ -273,7 +301,6 @@ void NavManager::loop(uint32_t nowMs) {
         }
     }
 }
-
 
 
 bool NavManager::appendUiRecordToSd() {
@@ -285,7 +312,7 @@ bool NavManager::appendUiRecordToSd() {
     record.tel = _lastTel;
     record.ui  = _lastUI;
 
-    const size_t written = _sdManager.writePacket<UiLogRecord>(_uiFile, record, true);
+    const size_t written = writePacket<UiLogRecord>(_uiFile, record, true);
     return (written == sizeof(UiLogRecord));
 }
 
@@ -309,7 +336,6 @@ void NavManager::setImuData(uint32_t nowMs, const ImuManager& imu) {
     _lastTel.gyro_z  = imu.gyroZCentis;
 }
 
-// Dentro de NavManager (público o privado según prefieras):
 void NavManager::setWaypoint(uint8_t index, int32_t latE7, int32_t lonE7) {
     switch (index) {
         case 0: _lastUI.wp0_lat = latE7; _lastUI.wp0_lon = lonE7; break;
