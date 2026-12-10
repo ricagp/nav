@@ -5,7 +5,7 @@
 #include <cstring>
 #include <ctime>
 #include "sd/e32driver_sd.h"
-#include "GpsManager.h"
+#include "gps/e32driver_gps.h"
 #include "ImuManager.h"
 
 
@@ -112,7 +112,7 @@ public:
     bool SrvSendUI();
     void SrvRecvUI(const uint8_t* data, size_t length);
     void loop(uint32_t nowMs);
-    void setGpsData(uint32_t nowMs, const GpsManager& gps);
+    void setGpsData(uint32_t nowMs, const DriverGps& gps);
     void setImuData(uint32_t nowMs, const ImuManager& imu);
     void setWaypoint(uint8_t index, int32_t latE7, int32_t lonE7);
 
@@ -316,7 +316,7 @@ bool NavManager::appendUiRecordToSd() {
     return (written == sizeof(UiLogRecord));
 }
 
-void NavManager::setGpsData(uint32_t nowMs, const GpsManager& gps) {
+void NavManager::setGpsData(uint32_t nowMs, const DriverGps& gps) {
     _lastTel.millis    = nowMs;
     _lastTel.unix_time = gps.unixTime;
     _lastTel.lat       = gps.latE7;

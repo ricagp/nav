@@ -10,7 +10,11 @@
 //#include "NavStorage.h"
 //#include "ImuManager.h"
 #include "ImuManagerLsm303.h"
-#include "GpsManagerNeo6m.h"
+//#include "GpsManagerNeo6m.h"
+// Cabeceras y objetos
+#include "gps/e32driver_gps_neo6m.h"
+
+
 #include "Ssd1306Manager.h"
 // #include "WebServerManager.h"
 #include "BleManager.h"
@@ -21,8 +25,11 @@ DriverSd sd(5);
 //NavStorage navStorage(sd);
 Lsm303Manager imuLsm303(Wire);
 ImuManager& imuManager = imuLsm303;
-GpsManagerNeo6m gpsNeo6m(Serial2);
-GpsManager& gpsManager = gpsNeo6m;
+//GpsManagerNeo6m gpsNeo6m(Serial2);
+//GpsManager& gpsManager = gpsNeo6m;
+DriverGpsNeo6m gpsNeo6m(Serial2);
+DriverGps& gpsManager = gpsNeo6m;
+
 Ssd1306Manager oled(0x3C);
 // WebServerManager webServerManager;
 BleManager bleManager;
@@ -251,8 +258,14 @@ void setup() {
         Serial.println("[ERROR] Fallo al iniciar BleManager.");
     }
 
-    gpsManager.begin(16, 17, 9600);
-    Serial.println("[GPS] GpsManager iniciado. Esperando cobertura de satélites...");
+    //gpsManager.begin(16, 17, 9600);
+    //Serial.println("[GPS] GpsManager iniciado. Esperando cobertura de satélites...");
+    gpsManager.setup(16, 17, 9600);
+    if (!gpsManager.begin()) {
+        Serial.println("[ERROR] Fallo al iniciar DriverGpsNeo6m.");
+    } else {
+        Serial.println("[GPS] DriverGpsNeo6m iniciado. Esperando cobertura de satélites...");
+    }
 
     oled.setLine(0, "Sistema Listo");
     oled.setLine(1, sd.isMounted() ? "Buscando GPS..." : "Error tarjeta SD");
@@ -281,19 +294,21 @@ void loop() {
 
     // webServerManager.update();
     bleManager.update();
-
-    if (gpsManager.update()) {
+    // En loop():
+    if (gpsManager.loop()) {
         if (gpsManager.hasFix() && gpsManager.unixTime > 0u) {
             navManager.SetDate(gpsManager.unixTime);
         }
 
         navManager.setGpsData(currentMillis, gpsManager);
-
-#if DEBUG_GPS
-        Serial.printf("[LOG] GPS Trama recibida | Hora cs: %u | Estado: %c\n",
-                      gpsManager.lastGpsTimeCentis(), gpsManager.hasFix() ? 'A' : 'V');
-#endif
     }
+
+    //if (gpsManager.update()) {
+    //    if (gpsManager.hasFix() && gpsManager.unixTime > 0u) {
+    //        navManager.SetDate(gpsManager.unixTime);
+    //    }
+    //    navManager.setGpsData(currentMillis, gpsManager);
+
 
     if (imuManager.update()) {
         navManager.setImuData(currentMillis, imuManager);
