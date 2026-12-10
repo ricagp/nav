@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../welcome"
+		},
+		{
+			"path": "../esp32-drivers"
+		}
+	],
+	"settings": {}
+}

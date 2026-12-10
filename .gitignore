@@ -8,3 +8,4 @@ pc/resultados
 pc/ghp
 data/config.ini
 .venv
+*.zip
