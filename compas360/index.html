@@ -6,7 +6,9 @@
     <meta name="theme-color" content="#111827">
     <title>ISHA - Tactical Regatta</title>
     <link rel="manifest" href="manifest.json">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="styles.css">
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body class="day_mode">
 
@@ -83,6 +85,7 @@
         <div id="panel_map" class="sub_panel">
             <div class="map-view">
                 <div class="map-canvas-wrapper">
+                    <div id="leaflet-map" aria-hidden="true"></div>
                     <canvas id="map-canvas" aria-label="Map and waypoints plotter"></canvas>
                 </div>
             </div>

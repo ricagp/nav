@@ -89,7 +89,7 @@ const brg_state = {
     2: { locked: false, deg: null, lat_e7: null, lon_e7: null }
 };
 
-// Estado del plóter en canvas (#map-canvas)
+// Estado del plóter en canvas (#map-canvas) y mapa de fondo Leaflet (#leaflet-map)
 const map_view_state = {
     center_lat_e7: null,
     center_lon_e7: null,
@@ -102,6 +102,12 @@ const map_view_state = {
     last_y: 0,
     pinch_dist: null
 };
+
+const leaflet_map_el = document.getElementById('leaflet-map');
+let leaflet_map = null;
+let leaflet_synced_from_canvas = false;
+let leaflet_last_auto_lat_e7 = null;
+let leaflet_last_auto_lon_e7 = null;
 
 const theme_menu          = document.getElementById('theme_menu');
 const led                 = document.getElementById('led');
@@ -276,7 +282,12 @@ function render_view_state() {
         all_widgets.forEach(w => {
             if (Number(w.dataset.row) >= 2) w.classList.add('hidden');
         });
-        requestAnimationFrame(() => render_map_canvas());
+        requestAnimationFrame(() => {
+            if (leaflet_map) {
+                leaflet_map.invalidateSize({ animate: false });
+            }
+            render_map_canvas();
+        });
     } else if (active_view === 'wayp') {
         document.getElementById('widget_wayp').classList.add('active');
         document.getElementById('panel_wayp').classList.add('active');
@@ -323,7 +334,7 @@ function get_waypoint_pair(index) {
     };
 }
 
-// --- PLÓTER EN CANVAS: BARCO, WAYPOINTS, RETÍCULA GEOGRÁFICA Y ANILLOS DE DISTANCIA ---
+// --- PLÓTER EN CANVAS + MAPA DE FONDO LEAFLET ---
 const METERS_PER_NM = 1852;
 const BASE_PX_PER_NM = 90;
 
@@ -384,6 +395,123 @@ function get_meters_per_deg(lat_deg) {
         m_per_deg_lat,
         m_per_deg_lon: Math.max(1, Math.abs(m_per_deg_lon))
     };
+}
+
+function zoom_factor_to_leaflet_zoom(zoom_factor) {
+    // zoom = 3.3 corresponde aproximadamente a nivel náutico/costero ~15
+    const raw = 15 + Math.log2(Math.max(0.05, zoom_factor / 3.3));
+    return Math.max(2, Math.min(18, Math.round(raw)));
+}
+
+function leaflet_zoom_to_zoom_factor(leaflet_z) {
+    return Math.max(
+        map_view_state.min_zoom,
+        Math.min(map_view_state.max_zoom, 3.3 * Math.pow(2, leaflet_z - 15))
+    );
+}
+
+function init_leaflet_background_map() {
+    if (!leaflet_map_el || typeof window.L === 'undefined' || leaflet_map) {
+        return;
+    }
+
+    ensure_map_center();
+    const start_lat = map_view_state.center_lat_e7 / 10000000;
+    const start_lon = map_view_state.center_lon_e7 / 10000000;
+    const start_z = zoom_factor_to_leaflet_zoom(map_view_state.zoom);
+
+    leaflet_map = L.map('leaflet-map', {
+        zoomControl: false,
+        attributionControl: false
+    }).setView([start_lat, start_lon], start_z);
+
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 19
+    }).addTo(leaflet_map);
+
+    L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', {
+        maxZoom: 18
+    }).addTo(leaflet_map);
+
+    leaflet_map.on('moveend zoomend', () => {
+        if (!leaflet_map || leaflet_synced_from_canvas || active_view !== 'map') return;
+        const c = leaflet_map.getCenter();
+        const z = leaflet_map.getZoom();
+        const next_lat_e7 = Math.round(c.lat * 10000000);
+        const next_lon_e7 = Math.round(c.lng * 10000000);
+        const next_zoom = leaflet_zoom_to_zoom_factor(z);
+
+        const moved = Math.abs(next_lat_e7 - (map_view_state.center_lat_e7 || 0)) > 50 ||
+            Math.abs(next_lon_e7 - (map_view_state.center_lon_e7 || 0)) > 50 ||
+            Math.abs(next_zoom - map_view_state.zoom) > 0.01;
+
+        if (moved) {
+            map_view_state.center_lat_e7 = next_lat_e7;
+            map_view_state.center_lon_e7 = next_lon_e7;
+            map_view_state.zoom = next_zoom;
+            map_view_state.user_panned = true;
+            render_map_canvas();
+        }
+    });
+}
+
+function sync_leaflet_with_canvas_view(width_px, height_px) {
+    if (!leaflet_map || typeof window.L === 'undefined') return;
+
+    const c_lat = map_view_state.center_lat_e7 / 10000000;
+    const c_lon = map_view_state.center_lon_e7 / 10000000;
+    const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
+    const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
+
+    // Elegir nivel de zoom entero de Leaflet cuya escala en m/px sea cercana a la escala del canvas
+    const canvas_m_per_px = METERS_PER_NM / Math.max(1, px_per_nm);
+    const meters_per_px_z0 = 156543.03392 * Math.cos((c_lat * Math.PI) / 180);
+    let best_z = 15;
+    let best_diff = Infinity;
+    for (let z = 2; z <= 18; z++) {
+        const z_m_per_px = meters_per_px_z0 / Math.pow(2, z);
+        const diff = Math.abs(Math.log(z_m_per_px / canvas_m_per_px));
+        if (diff < best_diff) {
+            best_diff = diff;
+            best_z = z;
+        }
+    }
+
+    const cur_center = leaflet_map.getCenter();
+    const cur_z = leaflet_map.getZoom();
+    const center_changed = Math.abs(cur_center.lat - c_lat) > 1e-7 || Math.abs(cur_center.lng - c_lon) > 1e-7;
+    const zoom_changed = cur_z !== best_z;
+
+    if (center_changed || zoom_changed) {
+        leaflet_synced_from_canvas = true;
+        leaflet_map.setView([c_lat, c_lon], best_z, { animate: false });
+        setTimeout(() => {
+            leaflet_synced_from_canvas = false;
+        }, 0);
+    }
+
+    // Si el nivel de zoom entero de Leaflet difiere ligeramente de px_per_nm, escalar el tile-pane
+    // alrededor del centro para mantener el fondo geográfico alineado con las coordenadas del canvas
+    const actual_m_per_px = meters_per_px_z0 / Math.pow(2, leaflet_map.getZoom());
+    const tile_scale = actual_m_per_px / canvas_m_per_px;
+    const tile_pane = leaflet_map.getPane('tilePane');
+    if (tile_pane) {
+        if (Math.abs(tile_scale - 1) > 0.005) {
+            const cx = width_px * 0.5;
+            const cy = height_px * 0.5;
+            const map_size = leaflet_map.getSize();
+            const origin_x = cx - (map_size.x * 0.5);
+            const origin_y = cy - (map_size.y * 0.5);
+            tile_pane.style.transformOrigin = `${map_size.x * 0.5 + origin_x}px ${map_size.y * 0.5 + origin_y}px`;
+            tile_pane.style.transform = `scale(${tile_scale.toFixed(4)})`;
+        } else {
+            tile_pane.style.transformOrigin = '';
+            tile_pane.style.transform = '';
+        }
+    }
+
+    void m_per_deg_lat;
+    void m_per_deg_lon;
 }
 
 function e7_to_canvas_xy(lat_e7, lon_e7, width_px, height_px) {
@@ -502,8 +630,14 @@ function render_map_canvas() {
     }
 
     ensure_map_center();
+    init_leaflet_background_map();
+    if (leaflet_map) {
+        leaflet_map.invalidateSize({ animate: false });
+        sync_leaflet_with_canvas_view(width, height);
+    }
 
     const palette = get_map_palette();
+    const has_leaflet = Boolean(leaflet_map && typeof window.L !== 'undefined');
     const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
     const c_lat = map_view_state.center_lat_e7 / 10000000;
     const c_lon = map_view_state.center_lon_e7 / 10000000;
@@ -513,9 +647,12 @@ function render_map_canvas() {
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // 1. Fondo
-    ctx.fillStyle = palette.bg;
-    ctx.fillRect(0, 0, width, height);
+    // 1. Limpiar canvas: transparente si Leaflet está activo de fondo, o color sólido si no hay Leaflet
+    ctx.clearRect(0, 0, width, height);
+    if (!has_leaflet) {
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(0, 0, width, height);
+    }
 
     // 2. Retícula geográfica (paralelos y meridianos)
     const top_left = canvas_xy_to_e7(0, 0, width, height);
@@ -660,6 +797,9 @@ function render_map_canvas() {
     }
 
     ctx.restore();
+
+    void leaflet_last_auto_lat_e7;
+    void leaflet_last_auto_lon_e7;
 }
 
 function init_map_canvas_interactions() {
@@ -758,6 +898,9 @@ function init_map_canvas_interactions() {
 
     window.addEventListener('resize', () => {
         if (active_view === 'map') {
+            if (leaflet_map) {
+                leaflet_map.invalidateSize({ animate: false });
+            }
             render_map_canvas();
         }
     });
