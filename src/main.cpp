@@ -6,10 +6,10 @@
 #include "sd/e32driver_sd.h"
 #include "flash/e32driver_flash.h"
 #include "gps/e32driver_gps_neo6m.h"
-#if defined(USE_COMMS_WIFI)
-  #include "comms/e32driver_comms_wifi.h"
-#else
+#if defined(USE_COMMS_BLE)
   #include "comms/e32driver_comms_ble.h"
+#else
+  #include "comms/e32driver_comms_wifi.h"
 #endif
 
 
@@ -28,12 +28,12 @@ DriverGps& gpsManager = gpsNeo6m;
 
 Ssd1306Manager oled(0x3C);
 
-#if defined(USE_COMMS_WIFI)
-  DriverCommsWifi wifiComms;
-  DriverComms& comms = wifiComms;
-#elif defined(USE_COMMS_BLE)
+#if defined(USE_COMMS_BLE)
   DriverCommsBle bleComms;
   DriverComms& comms = bleComms;
+#else 
+  DriverCommsWifi wifiComms;
+  DriverComms& comms = wifiComms;
 #endif
 
 static bool sendBinaryToClients(const uint8_t* data, size_t length) {
@@ -130,7 +130,30 @@ void setup() {
 
    
     if (configLoaded) {
-#if defined(USE_COMMS_WIFI)
+#if defined(USE_COMMS_BLE)
+        const char* bleName = flash.hasKey("Ble", "device_name")
+                                  ? flash.getString("Ble", "device_name", "")
+                                  : nullptr;
+        const char* bleSvcUuid = flash.hasKey("Ble", "service_uuid")
+                                     ? flash.getString("Ble", "service_uuid", "")
+                                     : nullptr;
+        const char* bleNotifyUuid = flash.hasKey("Ble", "notify_uuid")
+                                        ? flash.getString("Ble", "notify_uuid", "")
+                                        : nullptr;
+        const char* bleWriteUuid = flash.hasKey("Ble", "write_uuid")
+                                       ? flash.getString("Ble", "write_uuid", "")
+                                       : nullptr;
+        const int bleTxPower = static_cast<int>(flash.getInt32("Ble", "tx_power_dbm", 3));
+
+        if (!bleComms.setup(bleName, bleSvcUuid, bleNotifyUuid, bleWriteUuid, bleTxPower)) {
+            Serial.println("[ERROR] Configuración BLE inválida o incompleta en /config.ini.");
+        } else {
+            comms.setOnBinaryReceive(EspRecvMsg);
+            if (!comms.begin()) {
+                Serial.println("[ERROR] Fallo al iniciar DriverCommsBle.");
+            }
+        }
+#else
         const char* wifiSsid   = flash.getString("WebServer", "ssid", "");
         const char* wifiPass   = flash.getString("WebServer", "password", "");
         const int wifiTxPwr    = static_cast<int>(flash.getInt32("WebServer", "tx_power", 0));
@@ -154,32 +177,9 @@ void setup() {
                 Serial.println("[ERROR] Fallo al iniciar DriverCommsWifi.");
             }
         }
-#else
-        const char* bleName = flash.hasKey("Ble", "device_name")
-                                  ? flash.getString("Ble", "device_name", "")
-                                  : nullptr;
-        const char* bleSvcUuid = flash.hasKey("Ble", "service_uuid")
-                                     ? flash.getString("Ble", "service_uuid", "")
-                                     : nullptr;
-        const char* bleNotifyUuid = flash.hasKey("Ble", "notify_uuid")
-                                        ? flash.getString("Ble", "notify_uuid", "")
-                                        : nullptr;
-        const char* bleWriteUuid = flash.hasKey("Ble", "write_uuid")
-                                       ? flash.getString("Ble", "write_uuid", "")
-                                       : nullptr;
-        const int bleTxPower = static_cast<int>(flash.getInt32("Ble", "tx_power_dbm", 3));
-
-        if (!bleComms.setup(bleName, bleSvcUuid, bleNotifyUuid, bleWriteUuid, bleTxPower)) {
-            Serial.println("[ERROR] Configuración BLE inválida o incompleta en /config.ini.");
-        } else {
-            comms.setOnBinaryReceive(EspRecvMsg);
-            if (!comms.begin()) {
-                Serial.println("[ERROR] Fallo al iniciar DriverCommsBle.");
-            }
-        }
 #endif
     }
-    
+
 
     gpsManager.setup(16, 17, 9600);
     if (!gpsManager.begin()) {
