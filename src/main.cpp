@@ -5,10 +5,15 @@
 
 #include "sd/e32driver_sd.h"
 #include "flash/e32driver_flash.h"
-#include "ImuManagerLsm303.h"
 #include "gps/e32driver_gps_neo6m.h"
-#include "comms/e32driver_comms_ble.h"
+#if defined(USE_COMMS_WIFI)
+  #include "comms/e32driver_comms_wifi.h"
+#else
+  #include "comms/e32driver_comms_ble.h"
+#endif
 
+
+#include "ImuManagerLsm303.h"
 #include "Ssd1306Manager.h"
 #include "NavManager.h"
 
@@ -22,8 +27,14 @@ DriverGpsNeo6m gpsNeo6m(Serial2);
 DriverGps& gpsManager = gpsNeo6m;
 
 Ssd1306Manager oled(0x3C);
-DriverCommsBle bleComms;
-DriverComms& comms = bleComms;
+
+#if defined(USE_COMMS_WIFI)
+  DriverCommsWifi wifiComms;
+  DriverComms& comms = wifiComms;
+#elif defined(USE_COMMS_BLE)
+  DriverCommsBle bleComms;
+  DriverComms& comms = bleComms;
+#endif
 
 static bool sendBinaryToClients(const uint8_t* data, size_t length) {
     if (data == nullptr || length == 0) {
@@ -117,7 +128,33 @@ void setup() {
         Serial.println("[IMU] Sensor LSM303 inicializado y calibrado correctamente.");
     }
 
+   
     if (configLoaded) {
+#if defined(USE_COMMS_WIFI)
+        const char* wifiSsid   = flash.getString("WebServer", "ssid", "");
+        const char* wifiPass   = flash.getString("WebServer", "password", "");
+        const int wifiTxPwr    = static_cast<int>(flash.getInt32("WebServer", "tx_power", 0));
+        const char* wifiIp     = flash.getString("WebServer", "ip", "");
+        const char* wifiGw     = flash.getString("WebServer", "gateway", "");
+        const char* wifiSubnet = flash.getString("WebServer", "subnet", "");
+
+        Serial.println("[CFG][WiFi] Configuración cargada:");
+        Serial.printf("  SSID     : '%s'\n", wifiSsid);
+        Serial.printf("  Password : '%s'\n", wifiPass);
+        Serial.printf("  TX Power : %d\n", wifiTxPwr);
+        Serial.printf("  IP       : %s\n", wifiIp);
+        Serial.printf("  Gateway  : %s\n", wifiGw);
+        Serial.printf("  Subnet   : %s\n", wifiSubnet);
+
+        if (!wifiComms.setup(wifiSsid, wifiPass, wifiTxPwr, wifiIp, wifiGw, wifiSubnet)) {
+            Serial.println("[ERROR] Configuración WiFi inválida o incompleta en /config.ini.");
+        } else {
+            comms.setOnBinaryReceive(EspRecvMsg);
+            if (!comms.begin()) {
+                Serial.println("[ERROR] Fallo al iniciar DriverCommsWifi.");
+            }
+        }
+#else
         const char* bleName = flash.hasKey("Ble", "device_name")
                                   ? flash.getString("Ble", "device_name", "")
                                   : nullptr;
@@ -140,25 +177,9 @@ void setup() {
                 Serial.println("[ERROR] Fallo al iniciar DriverCommsBle.");
             }
         }
-    } else {
-        Serial.println("[WARN] DriverCommsBle no iniciado por falta de configuración válida.");
+#endif
     }
-    if (configLoaded) {
-        const char* wifiSsid    = flash.getString("WebServer", "ssid", "");
-        const char* wifiPass    = flash.getString("WebServer", "password", "");
-        const int32_t wifiTxPwr = flash.getInt32("WebServer", "tx_power", 0);
-        const char* wifiIp      = flash.getString("WebServer", "ip", "");
-        const char* wifiGw      = flash.getString("WebServer", "gateway", "");
-        const char* wifiSubnet  = flash.getString("WebServer", "subnet", "");
-
-        Serial.println("[CFG][WiFi] Configuración cargada:");
-        Serial.printf("  SSID     : '%s'\n", wifiSsid);
-        Serial.printf("  Password : '%s'\n", wifiPass);
-        Serial.printf("  TX Power : %ld\n", static_cast<long>(wifiTxPwr));
-        Serial.printf("  IP       : %s\n", wifiIp);
-        Serial.printf("  Gateway  : %s\n", wifiGw);
-        Serial.printf("  Subnet   : %s\n", wifiSubnet);
-    }
+    
 
     gpsManager.setup(16, 17, 9600);
     if (!gpsManager.begin()) {
