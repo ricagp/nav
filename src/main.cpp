@@ -7,20 +7,20 @@
 #include "flash/e32driver_flash.h"
 #include "gps/e32driver_gps_neo6m.h"
 #include "display/e32driver_display_Ssd1306.h"
+#include "imu/e32driver_imu_lsm303.h"
 #if defined(USE_COMMS_BLE)
   #include "comms/e32driver_comms_ble.h"
 #else
   #include "comms/e32driver_comms_wifi.h"
 #endif
 
-#include "ImuManagerLsm303.h"
 #include "NavManager.h"
 
 //--- Instancias de drivers y gestores
 DriverSd sd(5);
 DriverFlash flash;
-Lsm303Manager imuLsm303(Wire);
-ImuManager& imuManager = imuLsm303;
+DriverImuLsm303 imuLsm303(Wire);
+DriverImu& imuManager = imuLsm303;
 
 DriverGpsNeo6m gpsNeo6m(Serial2);
 DriverGps& gpsManager = gpsNeo6m;
@@ -155,6 +155,8 @@ void setup() {
 
     if (!imuManager.begin()) {
         Serial.println("[ERROR] No se pudo detectar el sensor LSM303.");
+    } else if (!imuManager.calibrate()) {
+        Serial.println("[WARN] Sensor LSM303 inicializado, pero falló la calibración.");
     } else {
         Serial.println("[IMU] Sensor LSM303 inicializado y calibrado correctamente.");
     }

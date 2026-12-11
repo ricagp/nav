@@ -6,7 +6,7 @@
 #include <ctime>
 #include "sd/e32driver_sd.h"
 #include "gps/e32driver_gps.h"
-#include "ImuManager.h"
+#include "imu/e32driver_imu.h"
 
 
 struct MsgTelemetry {
@@ -17,7 +17,7 @@ struct MsgTelemetry {
   int32_t  lon;           // Campo 4: longitud en grados decimales × 1e7 (negativo = W, desde NMEA RMC/GGA)
   int32_t  sog;           // Campo 5: velocidad sobre el fondo en nudos × 100 (NMEA RMC/VTG)
   int32_t  cog;           // Campo 6: rumbo sobre el fondo en grados verdaderos × 100 (NMEA RMC/VTG)
-  uint32_t gps_flags;     // Campo 7: bit 0 = fix válido (1=A/ok, 0=V), bits 1..2 = modo (0=N, 1=A, 2=D, 3=E), bit 3 = signo var. mag. (0=E/+, 1=W/-), bits 4..15 = var. mag. × 100, bits 16..31 = reservado/satélites
+  uint32_t gps_flags;     // Campo 7: bit 0 = fix válido (1=A/ok, 0=V), bits 1..2 = modo (0=N, 1=A, 2=D, 3=E), bits 3 = signo var. mag. (0=E/+, 1=W/-), bits 4..15 = var. mag. × 100, bits 16..31 = reservado/satélites
   int32_t  heading;       // Campo 8: yaw / proa del BNO en grados × 100 (0..35999)
   int32_t  roll;          // Campo 9: roll del BNO en grados × 100 (con signo)
   int32_t  pitch;         // Campo 10: pitch del BNO en grados × 100 (con signo)
@@ -113,7 +113,7 @@ public:
     void SrvRecvUI(const uint8_t* data, size_t length);
     void loop(uint32_t nowMs);
     void setGpsData(uint32_t nowMs, const DriverGps& gps);
-    void setImuData(uint32_t nowMs, const ImuManager& imu);
+    void setImuData(uint32_t nowMs, const DriverImu& imu);
     void setWaypoint(uint8_t index, int32_t latE7, int32_t lonE7);
 
 private:
@@ -326,7 +326,7 @@ void NavManager::setGpsData(uint32_t nowMs, const DriverGps& gps) {
     _lastTel.gps_flags = gps.gpsFlags;
 }
 
-void NavManager::setImuData(uint32_t nowMs, const ImuManager& imu) {
+void NavManager::setImuData(uint32_t nowMs, const DriverImu& imu) {
     _lastTel.millis  = nowMs;
     _lastTel.heading = imu.headingCentis;
     _lastTel.roll    = imu.rollCentis;
