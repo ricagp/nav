@@ -6,15 +6,14 @@
 #include "sd/e32driver_sd.h"
 #include "flash/e32driver_flash.h"
 #include "gps/e32driver_gps_neo6m.h"
+#include "display/e32driver_display_Ssd1306.h"
 #if defined(USE_COMMS_BLE)
   #include "comms/e32driver_comms_ble.h"
 #else
   #include "comms/e32driver_comms_wifi.h"
 #endif
 
-
 #include "ImuManagerLsm303.h"
-#include "Ssd1306Manager.h"
 #include "NavManager.h"
 
 //--- Instancias de drivers y gestores
@@ -26,12 +25,16 @@ ImuManager& imuManager = imuLsm303;
 DriverGpsNeo6m gpsNeo6m(Serial2);
 DriverGps& gpsManager = gpsNeo6m;
 
-Ssd1306Manager oled(0x3C);
+#ifndef DISPLAY_INTERVAL_MS
+#define DISPLAY_INTERVAL_MS 250UL
+#endif
+
+DriverDisplaySsd1306 oled(0x3C, static_cast<uint32_t>(DISPLAY_INTERVAL_MS));
 
 #if defined(USE_COMMS_BLE)
   DriverCommsBle bleComms;
   DriverComms& comms = bleComms;
-#else 
+#else
   DriverCommsWifi wifiComms;
   DriverComms& comms = wifiComms;
 #endif
@@ -93,6 +96,31 @@ void applyWaypointsFromFlash(const DriverFlash& cfg, NavManager& nav) {
     }
 }
 
+void updateDisplayTelemetry() {
+    char buf[32];
+
+    if (gpsManager.hasFix()) {
+        const float latDeg = static_cast<float>(gpsManager.latE7) / 10000000.0f;
+        const float lonDeg = static_cast<float>(gpsManager.lonE7) / 10000000.0f;
+
+        const char ns = (latDeg >= 0.0f) ? 'N' : 'S';
+        const char ew = (lonDeg >= 0.0f) ? 'E' : 'W';
+
+        const float latMin = std::fabs(latDeg - static_cast<float>(static_cast<int>(latDeg))) * 60.0f;
+        const float lonMin = std::fabs(lonDeg - static_cast<float>(static_cast<int>(lonDeg))) * 60.0f;
+
+        std::snprintf(buf, sizeof(buf), "%s %.1f%c %.1f%c", sd.status(), latMin, ns, lonMin, ew);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%s, NO FIX", sd.status());
+    }
+    oled.setLine(0, buf);
+
+    const float gpsHeading = static_cast<float>(gpsManager.cogCentis) / 100.0f;
+    const float gpsSpeed = static_cast<float>(gpsManager.sogCentis) / 100.0f;
+    std::snprintf(buf, sizeof(buf), "Rumbo:%.1f Vel:%.1f", gpsHeading, gpsSpeed);
+    oled.setLine(1, buf);
+}
+
 } // namespace
 
 //------------------------------ setup
@@ -103,10 +131,13 @@ void setup() {
     delay(1000);
     Serial.println("\n--- INICIANDO SISTEMA DE TELEMETRÍA MARINA ESP32 ---");
 
-    oled.begin();
-    oled.setLine(0, "Iniciando sistema...");
-    oled.setLine(1, "Espere por favor...");
-    oled.update();
+    if (!oled.begin()) {
+        Serial.println("[WARN] No se pudo inicializar DriverDisplaySsd1306.");
+    } else {
+        oled.setLine(0, "Iniciando sistema...");
+        oled.setLine(1, "Espere por favor...");
+        oled.flush();
+    }
 
     bool configLoaded = false;
     if (!flash.begin()) {
@@ -128,7 +159,6 @@ void setup() {
         Serial.println("[IMU] Sensor LSM303 inicializado y calibrado correctamente.");
     }
 
-   
     if (configLoaded) {
 #if defined(USE_COMMS_BLE)
         const char* bleName = flash.hasKey("Ble", "device_name")
@@ -180,7 +210,6 @@ void setup() {
 #endif
     }
 
-
     gpsManager.setup(16, 17, 9600);
     if (!gpsManager.begin()) {
         Serial.println("[ERROR] Fallo al iniciar DriverGpsNeo6m.");
@@ -190,25 +219,16 @@ void setup() {
 
     oled.setLine(0, "Sistema Listo");
     oled.setLine(1, sd.isMounted() ? "Buscando GPS..." : "Error tarjeta SD");
-    oled.update();
+    oled.flush();
 
     Serial.println("--- SISTEMA LISTO Y EN BUCLE DE ADQUISICIÓN ---\n");
 }
 
 //------------------------------
 
-#ifndef DISPLAY_INTERVAL_MS
-#define DISPLAY_INTERVAL_MS 250UL
-#endif
-
 #ifndef DEBUG_GPS
 #define DEBUG_GPS 0
 #endif
-
-namespace {
-constexpr unsigned long REFRESH_INTERVAL_MS = static_cast<unsigned long>(DISPLAY_INTERVAL_MS);
-unsigned long lastDisplayMillis = 0UL;
-} // namespace
 
 void loop() {
     const uint32_t currentMillis = millis();
@@ -228,32 +248,6 @@ void loop() {
 
     navManager.loop(currentMillis);
 
-    if (currentMillis - lastDisplayMillis >= REFRESH_INTERVAL_MS) {
-        lastDisplayMillis = currentMillis;
-
-        char buf[32];
-
-        if (gpsManager.hasFix()) {
-            const float latDeg = static_cast<float>(gpsManager.latE7) / 10000000.0f;
-            const float lonDeg = static_cast<float>(gpsManager.lonE7) / 10000000.0f;
-
-            const char ns = (latDeg >= 0.0f) ? 'N' : 'S';
-            const char ew = (lonDeg >= 0.0f) ? 'E' : 'W';
-
-            const float latMin = std::fabs(latDeg - static_cast<float>(static_cast<int>(latDeg))) * 60.0f;
-            const float lonMin = std::fabs(lonDeg - static_cast<float>(static_cast<int>(lonDeg))) * 60.0f;
-
-            std::snprintf(buf, sizeof(buf), "%s %.1f%c %.1f%c", sd.status(), latMin, ns, lonMin, ew);
-        } else {
-            std::snprintf(buf, sizeof(buf), "%s, NO FIX", sd.status());
-        }
-        oled.setLine(0, buf);
-
-        const float gpsHeading = static_cast<float>(gpsManager.cogCentis) / 100.0f;
-        const float gpsSpeed = static_cast<float>(gpsManager.sogCentis) / 100.0f;
-        std::snprintf(buf, sizeof(buf), "Rumbo:%.1f Vel:%.1f", gpsHeading, gpsSpeed);
-        oled.setLine(1, buf);
-
-        oled.update();
-    }
+    updateDisplayTelemetry();
+    oled.loop();
 }
