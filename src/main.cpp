@@ -26,7 +26,11 @@ DriverFlash flash;
 DriverImuLsm303 imuLsm303(Wire);
 DriverImu& imuManager = imuLsm303;
 
-DriverGpsNeo6m gpsNeo6m(Serial2);
+#ifndef GPS_SAMPLE_COUNT
+#define GPS_SAMPLE_COUNT 2U
+#endif
+
+DriverGpsNeo6m gpsNeo6m(Serial2, 0UL, static_cast<uint8_t>(GPS_SAMPLE_COUNT));
 DriverGps& gpsManager = gpsNeo6m;
 
 #ifndef DISPLAY_INTERVAL_MS
@@ -122,23 +126,31 @@ void logSdStatus() {
     }
 }
 
-void updateDisplayTelemetry() {
-    char buf[32];
+void logGpsErrorIfChanged() {
+    static DriverGps::ErrorCode lastErr = DriverGps::GPS_ERR_OK;
+    const DriverGps::ErrorCode currentErr = gpsManager.getGpsError();
 
-    if (gpsManager.hasFix()) {
-        const float latDeg = static_cast<float>(gpsManager.latE7) / 10000000.0f;
-        const float lonDeg = static_cast<float>(gpsManager.lonE7) / 10000000.0f;
-
-        const char ns = (latDeg >= 0.0f) ? 'N' : 'S';
-        const char ew = (lonDeg >= 0.0f) ? 'E' : 'W';
-
-        const float latMin = std::fabs(latDeg - static_cast<float>(static_cast<int>(latDeg))) * 60.0f;
-        const float lonMin = std::fabs(lonDeg - static_cast<float>(static_cast<int>(lonDeg))) * 60.0f;
-
-        std::snprintf(buf, sizeof(buf), "%s %.1f%c %.1f%c", sd.getStatus(), latMin, ns, lonMin, ew);
-    } else {
-        std::snprintf(buf, sizeof(buf), "%s, NO FIX", sd.getStatus());
+    if (currentErr == lastErr) {
+        return;
     }
+    lastErr = currentErr;
+
+    if (currentErr != DriverGps::GPS_ERR_OK) {
+        Serial.printf("[GPS][ERR] Codigo=%u (%s)\n",
+                      static_cast<unsigned>(currentErr),
+                      gpsManager.getGpsErrorLiteral());
+    }
+}
+
+void updateDisplayTelemetry() {
+    char buf[48];
+    char latStr[20];
+    char lonStr[20];
+
+    gpsManager.getLat(latStr, sizeof(latStr));
+    gpsManager.getLon(lonStr, sizeof(lonStr));
+
+    std::snprintf(buf, sizeof(buf), "%s %s %s", sd.getStatus(), latStr, lonStr);
     oled.setLine(0, buf);
 
     const float gpsHeading = static_cast<float>(gpsManager.cogCentis) / 100.0f;
@@ -241,9 +253,12 @@ void setup() {
 
     gpsManager.setup(16, 17, 9600);
     if (!gpsManager.begin()) {
-        Serial.println("[ERROR] Fallo al iniciar DriverGpsNeo6m.");
+        Serial.printf("[ERROR] Fallo al iniciar DriverGpsNeo6m: %u (%s)\n",
+                      static_cast<unsigned>(gpsManager.getGpsError()),
+                      gpsManager.getGpsErrorLiteral());
     } else {
-        Serial.println("[GPS] DriverGpsNeo6m iniciado. Esperando cobertura de satélites...");
+        Serial.printf("[GPS] DriverGpsNeo6m iniciado (muestras=%u). Esperando cobertura...\n",
+                      static_cast<unsigned>(gpsManager.getSampleCount()));
     }
 
     oled.setLine(0, "Sistema Listo");
@@ -261,16 +276,11 @@ void setup() {
 
 //------------------------------
 
-#ifndef DEBUG_GPS
-#define DEBUG_GPS 0
-#endif
-
 void loop() {
     const uint32_t currentMillis = millis();
 
     sd.loop();
     logSdStatus();
-    
 
     comms.loop();
 
@@ -280,6 +290,7 @@ void loop() {
         }
         navManager.setGpsData(currentMillis, gpsManager);
     }
+    logGpsErrorIfChanged();
 
     if (imuManager.update()) {
         navManager.setImuData(currentMillis, imuManager);
