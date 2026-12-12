@@ -17,7 +17,11 @@
 #include "NavManager.h"
 
 //--- Instancias de drivers y gestores
-DriverSd sd(5);
+#ifndef SD_CHECK_INTERVAL_MS
+#define SD_CHECK_INTERVAL_MS 2000UL
+#endif
+
+DriverSd sd(5, SPI, static_cast<uint32_t>(SD_CHECK_INTERVAL_MS));
 DriverFlash flash;
 DriverImuLsm303 imuLsm303(Wire);
 DriverImu& imuManager = imuLsm303;
@@ -96,6 +100,28 @@ void applyWaypointsFromFlash(const DriverFlash& cfg, NavManager& nav) {
     }
 }
 
+void logSdStatus() {
+    static int lastStatus = -1;
+    const int currentStatus = sd.getStatusCode();
+
+    if (currentStatus == lastStatus) {
+        return;
+    }
+    lastStatus = currentStatus;
+
+    if (sd.hasError()) {
+        Serial.printf("[SD] Estado='%s' Tipo='%s' Error=%u (%s)\n",
+                      sd.getStatus(0),
+                      sd.getStatus(1),
+                      sd.getError(),
+                      sd.decodeError());
+    } else {
+        Serial.printf("[SD] Estado='%s' Tipo='%s'\n",
+                      sd.getStatus(0),
+                      sd.getStatus(1));
+    }
+}
+
 void updateDisplayTelemetry() {
     char buf[32];
 
@@ -109,9 +135,9 @@ void updateDisplayTelemetry() {
         const float latMin = std::fabs(latDeg - static_cast<float>(static_cast<int>(latDeg))) * 60.0f;
         const float lonMin = std::fabs(lonDeg - static_cast<float>(static_cast<int>(lonDeg))) * 60.0f;
 
-        std::snprintf(buf, sizeof(buf), "%s %.1f%c %.1f%c", sd.status(), latMin, ns, lonMin, ew);
+        std::snprintf(buf, sizeof(buf), "%s %.1f%c %.1f%c", sd.getStatus(), latMin, ns, lonMin, ew);
     } else {
-        std::snprintf(buf, sizeof(buf), "%s, NO FIX", sd.status());
+        std::snprintf(buf, sizeof(buf), "%s, NO FIX", sd.getStatus());
     }
     oled.setLine(0, buf);
 
@@ -152,6 +178,7 @@ void setup() {
     }
 
     sd.begin();
+    logSdStatus();
 
     if (!imuManager.begin()) {
         Serial.println("[ERROR] No se pudo detectar el sensor LSM303.");
@@ -220,7 +247,13 @@ void setup() {
     }
 
     oled.setLine(0, "Sistema Listo");
-    oled.setLine(1, sd.isMounted() ? "Buscando GPS..." : "Error tarjeta SD");
+    if (sd.isMounted()) {
+        char sdLine[32];
+        std::snprintf(sdLine, sizeof(sdLine), "SD: %s (%s)", sd.getStatus(0), sd.getStatus(1));
+        oled.setLine(1, sdLine);
+    } else {
+        oled.setLine(1, sd.decodeError());
+    }
     oled.flush();
 
     Serial.println("--- SISTEMA LISTO Y EN BUCLE DE ADQUISICIÓN ---\n");
@@ -234,6 +267,10 @@ void setup() {
 
 void loop() {
     const uint32_t currentMillis = millis();
+
+    sd.loop();
+    logSdStatus();
+    
 
     comms.loop();
 
