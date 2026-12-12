@@ -5,7 +5,8 @@
 
 #include "sd/e32driver_sd.h"
 #include "flash/e32driver_flash.h"
-#include "gps/e32driver_gps_neo6m.h"
+// #include "gps/e32driver_gps_neo6m.h"
+#include "gps/e32driver_gps_bz181.h"
 #include "display/e32driver_display_Ssd1306.h"
 #include "imu/e32driver_imu_lsm303.h"
 #if defined(USE_COMMS_BLE)
@@ -27,11 +28,13 @@ DriverImuLsm303 imuLsm303(Wire);
 DriverImu& imuManager = imuLsm303;
 
 #ifndef GPS_SAMPLE_COUNT
-#define GPS_SAMPLE_COUNT 2U
+#define GPS_SAMPLE_COUNT 5U
 #endif
 
-DriverGpsNeo6m gpsNeo6m(Serial2, 0UL, static_cast<uint8_t>(GPS_SAMPLE_COUNT));
-DriverGps& gpsManager = gpsNeo6m;
+// DriverGpsNeo6m gpsNeo6m(Serial2, 0UL, static_cast<uint8_t>(GPS_SAMPLE_COUNT));
+DriverGpsBz181 gpsBz181(Serial2, 0UL, static_cast<uint8_t>(GPS_SAMPLE_COUNT));
+// DriverGps& gpsManager = gpsNeo6m;
+DriverGps& gpsManager = gpsBz181;
 
 #ifndef DISPLAY_INTERVAL_MS
 #define DISPLAY_INTERVAL_MS 250UL
@@ -251,14 +254,28 @@ void setup() {
 #endif
     }
 
-    gpsManager.setup(16, 17, 9600);
-    if (!gpsManager.begin()) {
-        Serial.printf("[ERROR] Fallo al iniciar DriverGpsNeo6m: %u (%s)\n",
-                      static_cast<unsigned>(gpsManager.getGpsError()),
-                      gpsManager.getGpsErrorLiteral());
+    // gpsManager.setup(16, 17, 9600);
+    // if (!gpsManager.begin()) {
+    //     Serial.printf("[ERROR] Fallo al iniciar DriverGpsNeo6m: %u (%s)\n",
+    //                   static_cast<unsigned>(gpsManager.getGpsError()),
+    //                   gpsManager.getGpsErrorLiteral());
+    // } else {
+    //     Serial.printf("[GPS] DriverGpsNeo6m iniciado (muestras=%u). Esperando cobertura...\n",
+    //                   static_cast<unsigned>(gpsManager.getSampleCount()));
+    // }
+
+    gpsBz181.setup(16, 17, DriverGpsBz181::DEFAULT_BAUD_RATE);
+    if (!gpsBz181.begin()) {
+        Serial.printf("[ERROR] Fallo al iniciar DriverGpsBz181: %u (%s)\n",
+                      static_cast<unsigned>(gpsBz181.getGpsError()),
+                      gpsBz181.getGpsErrorLiteral());
+    } else if (!gpsBz181.configure(false)) {
+        Serial.printf("[WARN] DriverGpsBz181 iniciado, pero falló configure(false): %u (%s)\n",
+                      static_cast<unsigned>(gpsBz181.getGpsError()),
+                      gpsBz181.getGpsErrorLiteral());
     } else {
-        Serial.printf("[GPS] DriverGpsNeo6m iniciado (muestras=%u). Esperando cobertura...\n",
-                      static_cast<unsigned>(gpsManager.getSampleCount()));
+        Serial.printf("[GPS] DriverGpsBz181 iniciado y configurado en RAM (muestras=%u). Esperando cobertura...\n",
+                      static_cast<unsigned>(gpsBz181.getSampleCount()));
     }
 
     oled.setLine(0, "Sistema Listo");
