@@ -1,13 +1,11 @@
 #include <Arduino.h>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 
 #include "sd/e32driver_sd.h"
 #include "flash/e32driver_flash.h"
-// #include "gps/e32driver_gps_neo6m.h"
 #include "gps/e32driver_gps_bz181.h"
-#include "display/e32driver_display_Ssd1306.h"
+#include "display/e32driver_display_ssd1306.h"
 #include "imu/e32driver_imu_lsm303.h"
 #if defined(USE_COMMS_BLE)
   #include "comms/e32driver_comms_ble.h"
@@ -31,9 +29,7 @@ DriverImu& imuManager = imuLsm303;
 #define GPS_SAMPLE_COUNT 5U
 #endif
 
-// DriverGpsNeo6m gpsNeo6m(Serial2, 0UL, static_cast<uint8_t>(GPS_SAMPLE_COUNT));
 DriverGpsBz181 gpsBz181(Serial2, 0UL, static_cast<uint8_t>(GPS_SAMPLE_COUNT));
-// DriverGps& gpsManager = gpsNeo6m;
 DriverGps& gpsManager = gpsBz181;
 
 #ifndef DISPLAY_INTERVAL_MS
@@ -50,6 +46,16 @@ DriverDisplaySsd1306 oled(0x3C, static_cast<uint32_t>(DISPLAY_INTERVAL_MS));
   DriverComms& comms = wifiComms;
 #endif
 
+Driver* const kDrivers[] = {
+    &flash,
+    &sd,
+    &imuManager,
+    &gpsManager,
+    &comms,
+    &oled
+};
+constexpr size_t kDriverCount = sizeof(kDrivers) / sizeof(kDrivers[0]);
+
 static bool sendBinaryToClients(const uint8_t* data, size_t length) {
     if (data == nullptr || length == 0) {
         return false;
@@ -57,11 +63,11 @@ static bool sendBinaryToClients(const uint8_t* data, size_t length) {
     return comms.sendBinary(data, length);
 }
 
-NavManager navManager(&sendBinaryToClients, sd);
+NavManager navManager(&sendBinaryToClients, sd, &gpsManager, &imuManager);
 
 void EspRecvMsg(const uint8_t* data, size_t length) {
     if (data == nullptr || length < sizeof(uint32_t)) {
-        Serial.printf("[ERR][BLE] Trama vacia o demasiado corta (len=%u)\n",
+        Serial.printf("[ERR][COMMS] Trama vacia o demasiado corta (len=%u)\n",
                       static_cast<unsigned>(length));
         return;
     }
@@ -71,17 +77,17 @@ void EspRecvMsg(const uint8_t* data, size_t length) {
 
     if (is_msg_ui(msgId)) {
         if (length != sizeof(MsgUI)) {
-            Serial.printf("[ERR][BLE] MsgUI con tamano inadecuado: %u bytes (esperados %u)\n",
+            Serial.printf("[ERR][COMMS] MsgUI con tamano inadecuado: %u bytes (esperados %u)\n",
                           static_cast<unsigned>(length),
                           static_cast<unsigned>(sizeof(MsgUI)));
             return;
         }
         navManager.SrvRecvUI(data, length);
     } else if (is_msg_tel(msgId)) {
-        Serial.printf("[ERR][BLE] Mensaje de telemetria no esperado desde cliente (len=%u)\n",
+        Serial.printf("[ERR][COMMS] Mensaje de telemetria no esperado desde cliente (len=%u)\n",
                       static_cast<unsigned>(length));
     } else {
-        Serial.printf("[ERR][BLE] msg_id no reconocido: 0x%08X (len=%u)\n",
+        Serial.printf("[ERR][COMMS] msg_id no reconocido: 0x%08X (len=%u)\n",
                       static_cast<unsigned>(msgId),
                       static_cast<unsigned>(length));
     }
@@ -103,6 +109,18 @@ void applyWaypointsFromFlash(const DriverFlash& cfg, NavManager& nav) {
             const int32_t lat = cfg.getInt32("Waypoints", latKey, 0);
             const int32_t lon = cfg.getInt32("Waypoints", lonKey, 0);
             nav.setWaypoint(i, lat, lon);
+        }
+    }
+}
+
+void logRegisteredDrivers() {
+    for (size_t i = 0; i < kDriverCount; ++i) {
+        const Driver* drv = kDrivers[i];
+        if (drv != nullptr) {
+            Serial.printf("[DRV] #%u type='%s' model='%s'\n",
+                          static_cast<unsigned>(i),
+                          drv->getType(),
+                          drv->getModel());
         }
     }
 }
@@ -171,6 +189,7 @@ void setup() {
     Wire.begin();
     delay(1000);
     Serial.println("\n--- INICIANDO SISTEMA DE TELEMETRÍA MARINA ESP32 ---");
+    logRegisteredDrivers();
 
     if (!oled.begin()) {
         Serial.println("[WARN] No se pudo inicializar DriverDisplaySsd1306.");
@@ -254,16 +273,6 @@ void setup() {
 #endif
     }
 
-    // gpsManager.setup(16, 17, 9600);
-    // if (!gpsManager.begin()) {
-    //     Serial.printf("[ERROR] Fallo al iniciar DriverGpsNeo6m: %u (%s)\n",
-    //                   static_cast<unsigned>(gpsManager.getGpsError()),
-    //                   gpsManager.getGpsErrorLiteral());
-    // } else {
-    //     Serial.printf("[GPS] DriverGpsNeo6m iniciado (muestras=%u). Esperando cobertura...\n",
-    //                   static_cast<unsigned>(gpsManager.getSampleCount()));
-    // }
-
     gpsBz181.setup(16, 17, DriverGpsBz181::DEFAULT_BAUD_RATE);
     if (!gpsBz181.begin()) {
         Serial.printf("[ERROR] Fallo al iniciar DriverGpsBz181: %u (%s)\n",
@@ -294,26 +303,15 @@ void setup() {
 //------------------------------
 
 void loop() {
-    const uint32_t currentMillis = millis();
-
     sd.loop();
     logSdStatus();
 
     comms.loop();
-
-    if (gpsManager.loop()) {
-        if (gpsManager.hasFix() && gpsManager.unixTime > 0u) {
-            navManager.SetDate(gpsManager.unixTime);
-        }
-        navManager.setGpsData(currentMillis, gpsManager);
-    }
+    gpsManager.loop();
     logGpsErrorIfChanged();
+    imuManager.loop();
 
-    if (imuManager.update()) {
-        navManager.setImuData(currentMillis, imuManager);
-    }
-
-    navManager.loop(currentMillis);
+    navManager.loop();
 
     updateDisplayTelemetry();
     oled.loop();

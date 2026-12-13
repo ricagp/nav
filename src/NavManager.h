@@ -4,10 +4,10 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <Arduino.h>
 #include "sd/e32driver_sd.h"
 #include "gps/e32driver_gps.h"
 #include "imu/e32driver_imu.h"
-
 
 struct MsgTelemetry {
   uint32_t msg_id;        // Campo 0: bit 31 = flag de tipo (0 = Tel, 1 = UI), 16 bits altos = tx_id
@@ -52,9 +52,7 @@ struct MsgUI {
   int32_t  target_id;     // Campo 32: identificador del target seleccionado
   int32_t  aliade;        // Campo 33: marcación de la brújula del teléfono (alidada) en grados × 100
 };
-
 static_assert(sizeof(MsgUI) == 84, "MsgUI debe medir 84 bytes exactos");
-
 
 static inline bool is_msg_tel(uint32_t msg_id) {
   return (msg_id & 0x80000000u) == 0u;
@@ -72,278 +70,339 @@ static inline uint16_t get_tx_id(uint32_t msg_id) {
   return static_cast<uint16_t>(msg_id & 0x0000FFFFu);
 }
 
-
 struct __attribute__((packed)) UiLogRecord {
-    MsgTelemetry tel;
-    MsgUI ui;
+  MsgTelemetry tel;
+  MsgUI ui;
 };
-
 static_assert(sizeof(UiLogRecord) == sizeof(MsgTelemetry) + sizeof(MsgUI),
               "UiLogRecord debe ser la concatenacion exacta de MsgTelemetry y MsgUI");
 
 class NavManager {
 public:
-    using SendCallback = bool (*)(const uint8_t* data, size_t length);
+  using SendCallback = bool (*)(const uint8_t* data, size_t length);
 
-    explicit NavManager(SendCallback srv2Cli,
-                        DriverSd& sdManager,
-                        uint32_t telPeriodMs = 250u,
-                        uint32_t sdPeriodMs = 1000u)
-        : _srv2Cli(srv2Cli),
-          _sdManager(sdManager),
-          _telPeriodMs(telPeriodMs),
-          _sdPeriodMs(sdPeriodMs),
-          _lastTel{},
-          _lastUI{},
-          _lastTelSendMs(0u),
-          _lastSdLogMs(0u),
-          _telWriteCount(0u),
-          _dateInitialized(false),
-          _telFile{},
-          _uiFile{} {
-        _lastTel.msg_id = 0x00000000u; // Bit 31 = 0 (Tel), tx_id = 0
-        _lastUI.msg_id  = 0x80000000u; // Bit 31 = 1 (UI), tx_id = 0
-        _telFilePath[0] = '\0';
-        _uiFilePath[0]  = '\0';
-    }
+  explicit NavManager(SendCallback srv2Cli,
+                      DriverSd& sdManager,
+                      const DriverGps* gps = nullptr,
+                      const DriverImu* imu = nullptr,
+                      uint32_t telPeriodMs = 250u,
+                      uint32_t sdPeriodMs = 1000u)
+      : _srv2Cli(srv2Cli),
+        _sdManager(sdManager),
+        _gps(gps),
+        _imu(imu),
+        _telPeriodMs(telPeriodMs),
+        _sdPeriodMs(sdPeriodMs),
+        _lastTel{},
+        _lastUI{},
+        _hasTelTimer(false),
+        _lastTelSendMs(0u),
+        _hasSdTimer(false),
+        _lastSdLogMs(0u),
+        _telWriteCount(0u),
+        _dateInitialized(false),
+        _telFile{},
+        _uiFile{} {
+    _lastTel.msg_id = 0x00000000u; // Bit 31 = 0 (Tel), tx_id = 0
+    _lastUI.msg_id  = 0x80000000u; // Bit 31 = 1 (UI), tx_id = 0
+    _telFilePath[0] = '\0';
+    _uiFilePath[0]  = '\0';
+  }
 
-    bool SetDate(uint32_t unixTime);
-    bool SrvSendTel();
-    bool SrvSendUI();
-    void SrvRecvUI(const uint8_t* data, size_t length);
-    void loop(uint32_t nowMs);
-    void setGpsData(uint32_t nowMs, const DriverGps& gps);
-    void setImuData(uint32_t nowMs, const DriverImu& imu);
-    void setWaypoint(uint8_t index, int32_t latE7, int32_t lonE7);
+  void setSensors(const DriverGps* gps, const DriverImu* imu) {
+    _gps = gps;
+    _imu = imu;
+  }
+
+  void setTelPeriod(uint32_t telPeriodMs) { _telPeriodMs = telPeriodMs; }
+  void setSdPeriod(uint32_t sdPeriodMs)   { _sdPeriodMs = sdPeriodMs; }
+
+  uint32_t getTelPeriod() const { return _telPeriodMs; }
+  uint32_t getSdPeriod() const  { return _sdPeriodMs; }
+
+  bool SetDate(uint32_t unixTime);
+  bool SrvSendTel();
+  bool SrvSendUI();
+  void SrvRecvUI(const uint8_t* data, size_t length);
+
+  void setGpsData(uint32_t nowMs, const DriverGps& gps);
+  void setImuData(uint32_t nowMs, const DriverImu& imu);
+  void setWaypoint(uint8_t index, int32_t latE7, int32_t lonE7);
+
+  void loop(uint32_t nowMs = millis());
 
 private:
-    template <typename T>
-    bool readLastRecord(File& file, T& outRecord) {
-        if (!file || file.size() < sizeof(T)) {
-            return false;
-        }
-        const size_t pos = file.size() - sizeof(T);
-        if (!file.seek(pos)) {
-            return false;
-        }
-        return file.read(reinterpret_cast<uint8_t*>(&outRecord), sizeof(T)) == sizeof(T);
+  static bool isPeriodElapsed(uint32_t nowMs, bool& hasStarted, uint32_t& lastMs, uint32_t periodMs) {
+    if (!hasStarted) {
+      hasStarted = true;
+      lastMs = nowMs;
+      return true;
     }
-
-    template <typename T>
-    size_t writePacket(File& file, const T& packet, bool shouldFlush) {
-        if (!file) {
-            return 0u;
-        }
-        const size_t written = file.write(reinterpret_cast<const uint8_t*>(&packet), sizeof(T));
-        if (written == sizeof(T) && shouldFlush) {
-            _sdManager.flush(file);
-        }
-        return written;
+    if (periodMs == 0u) {
+      lastMs = nowMs;
+      return true;
     }
+    const uint32_t elapsed = nowMs - lastMs;
+    if (elapsed >= periodMs) {
+      // Evita ráfagas tras un bloqueo largo manteniendo cadencia estable
+      lastMs = (elapsed >= (periodMs * 2u)) ? nowMs : (lastMs + periodMs);
+      return true;
+    }
+    return false;
+  }
 
-    bool appendUiRecordToSd();
+  template <typename T>
+  bool readLastRecord(File& file, T& outRecord) {
+    if (!file || file.size() < sizeof(T)) {
+      return false;
+    }
+    const size_t pos = file.size() - sizeof(T);
+    if (!file.seek(pos)) {
+      return false;
+    }
+    return file.read(reinterpret_cast<uint8_t*>(&outRecord), sizeof(T)) == sizeof(T);
+  }
 
-    SendCallback _srv2Cli;
-    DriverSd& _sdManager;
-    uint32_t _telPeriodMs;
-    uint32_t _sdPeriodMs;
-    MsgTelemetry _lastTel;
-    MsgUI _lastUI;
-    uint32_t _lastTelSendMs;
-    uint32_t _lastSdLogMs;
-    uint32_t _telWriteCount;
-    bool _dateInitialized;
-    char _telFilePath[32];
-    char _uiFilePath[32];
-    File _telFile;
-    File _uiFile;
+  template <typename T>
+  size_t writePacket(File& file, const T& packet, bool shouldFlush) {
+    if (!file) {
+      return 0u;
+    }
+    const size_t written = file.write(reinterpret_cast<const uint8_t*>(&packet), sizeof(T));
+    if (written == sizeof(T) && shouldFlush) {
+      _sdManager.flush(file);
+    }
+    return written;
+  }
+
+  void sampleSensors(uint32_t nowMs);
+  void processTelemetryTimer(uint32_t nowMs);
+  void processSdLogTimer(uint32_t nowMs);
+  bool appendUiRecordToSd();
+
+  SendCallback _srv2Cli;
+  DriverSd& _sdManager;
+  const DriverGps* _gps;
+  const DriverImu* _imu;
+  uint32_t _telPeriodMs;
+  uint32_t _sdPeriodMs;
+  MsgTelemetry _lastTel;
+  MsgUI _lastUI;
+  bool _hasTelTimer;
+  uint32_t _lastTelSendMs;
+  bool _hasSdTimer;
+  uint32_t _lastSdLogMs;
+  uint32_t _telWriteCount;
+  bool _dateInitialized;
+  char _telFilePath[32];
+  char _uiFilePath[32];
+  File _telFile;
+  File _uiFile;
 };
 
-bool NavManager::SetDate(uint32_t unixTime) {
-    if (_dateInitialized) {
-        return false;
-    }
+inline bool NavManager::SetDate(uint32_t unixTime) {
+  if (_dateInitialized) {
+    return false;
+  }
 
-    if (unixTime == 0u || !_sdManager.isMounted()) {
-        return false;
-    }
+  if (unixTime == 0u || !_sdManager.isMounted()) {
+    return false;
+  }
 
-    time_t rawTime = static_cast<time_t>(unixTime);
-    struct tm utcTm {};
-    if (gmtime_r(&rawTime, &utcTm) == nullptr) {
-        return false;
-    }
+  time_t rawTime = static_cast<time_t>(unixTime);
+  struct tm utcTm {};
+  if (gmtime_r(&rawTime, &utcTm) == nullptr) {
+    return false;
+  }
 
-    char yyyymmdd[9];
-    std::snprintf(yyyymmdd, sizeof(yyyymmdd), "%04d%02d%02d",
-                  utcTm.tm_year + 1900,
-                  utcTm.tm_mon + 1,
-                  utcTm.tm_mday);
+  char yyyymmdd[9];
+  std::snprintf(yyyymmdd, sizeof(yyyymmdd), "%04d%02d%02d",
+                utcTm.tm_year + 1900,
+                utcTm.tm_mon + 1,
+                utcTm.tm_mday);
 
-    std::snprintf(_telFilePath, sizeof(_telFilePath), "/%s_tel.bin", yyyymmdd);
-    std::snprintf(_uiFilePath, sizeof(_uiFilePath), "/%s_ui.bin", yyyymmdd);
+  std::snprintf(_telFilePath, sizeof(_telFilePath), "/%s_tel.bin", yyyymmdd);
+  std::snprintf(_uiFilePath, sizeof(_uiFilePath), "/%s_ui.bin", yyyymmdd);
 
-    // 1. Si existe *_ui.bin, abrir en lectura para restaurar el último estado de UI
-    bool uiRestored = false;
-    if (_sdManager.exists(_uiFilePath)) {
-        File uiReadFile = _sdManager.open(_uiFilePath, FILE_READ);
-        if (uiReadFile) {
-            UiLogRecord lastRecord{};
-            if (readLastRecord<UiLogRecord>(uiReadFile, lastRecord)) {
-                _lastUI = lastRecord.ui;
-                _lastUI.msg_id |= 0x80000000u; // Asegura flag de tipo UI
-                const uint16_t restoredTxId = get_tx_id(_lastUI.msg_id);
-                _lastTel.msg_id = set_tx_id(_lastTel.msg_id, restoredTxId);
-                uiRestored = true;
-            }
-            _sdManager.close(uiReadFile);
-        }
-    }
-
-    // Si es el primer arranque del día (no existía o estaba vacío), mantener valores por defecto
-    // de _lastUI configurados en main e inicializar tx_id = 1 en ambos mensajes
-    if (!uiRestored) {
-        _lastUI.msg_id  = set_tx_id(_lastUI.msg_id | 0x80000000u, 1u);
-        _lastTel.msg_id = set_tx_id(_lastTel.msg_id, 1u);
-    }
-
-    // 2. Abrir ambos ficheros en modo añadir (FILE_APPEND) y mantenerlos abiertos
-    _telFile = _sdManager.open(_telFilePath, FILE_APPEND);
-    if (!_telFile) {
-        _telFile = File{};
-        return false;
-    }
-
-    _uiFile = _sdManager.open(_uiFilePath, FILE_APPEND);
-    if (!_uiFile) {
-        _sdManager.close(_telFile);
-        _telFile = File{};
-        _uiFile = File{};
-        return false;
-    }
-
-    _lastTel.unix_time = unixTime;
-    _dateInitialized = true;
-    _telWriteCount = 0u;
-    _lastSdLogMs = 0u;
-    return true;
-}
-
-bool NavManager::SrvSendTel() {
-    if (_srv2Cli == nullptr) {
-        return false;
-    }
-
-    _lastTel.msg_id &= ~0x80000000u; // Asegura flag de tipo Tel (bit 31 = 0)
-    return _srv2Cli(reinterpret_cast<const uint8_t*>(&_lastTel), sizeof(_lastTel));
-}
-
-
-bool NavManager::SrvSendUI() {
-    if (_srv2Cli == nullptr) {
-        return false;
-    }
-
-    _lastUI.msg_id |= 0x80000000u; // Asegura flag de tipo UI (bit 31 = 1)
-    return _srv2Cli(reinterpret_cast<const uint8_t*>(&_lastUI), sizeof(_lastUI));
-}
-
-
-void NavManager::SrvRecvUI(const uint8_t* data, size_t length) {
-    if (data == nullptr || length != sizeof(MsgUI)) {
-        return;
-    }
-
-    if (!_dateInitialized) {
-        return;
-    }
-
-    MsgUI incomingUi {};
-    std::memcpy(&incomingUi, data, sizeof(MsgUI));
-
-    // Comprueba que el bit 31 (tipo UI) esté activo
-    if ((incomingUi.msg_id & 0x80000000u) == 0u) {
-        return;
-    }
-
-    const uint16_t incomingTxId = get_tx_id(incomingUi.msg_id);
-    const uint16_t currentTxId  = get_tx_id(_lastTel.msg_id);
-
-    if (incomingTxId == static_cast<uint16_t>(currentTxId + 1u)) {
-        // Cliente con la última versión que incrementa tx_id: cambio válido
-        _lastUI = incomingUi;
+  bool uiRestored = false;
+  if (_sdManager.exists(_uiFilePath)) {
+    File uiReadFile = _sdManager.open(_uiFilePath, FILE_READ);
+    if (uiReadFile) {
+      UiLogRecord lastRecord{};
+      if (readLastRecord<UiLogRecord>(uiReadFile, lastRecord)) {
+        _lastUI = lastRecord.ui;
         _lastUI.msg_id |= 0x80000000u;
-        _lastTel.msg_id = set_tx_id(_lastTel.msg_id, incomingTxId);
-        appendUiRecordToSd();
-    } else if (incomingTxId != currentTxId) {
-        // tx_id distinto al actual (desfasado): devolver el último estado conocido
-        SrvSendUI();
+        const uint16_t restoredTxId = get_tx_id(_lastUI.msg_id);
+        _lastTel.msg_id = set_tx_id(_lastTel.msg_id, restoredTxId);
+        uiRestored = true;
+      }
+      _sdManager.close(uiReadFile);
     }
+  }
+
+  if (!uiRestored) {
+    _lastUI.msg_id  = set_tx_id(_lastUI.msg_id | 0x80000000u, 1u);
+    _lastTel.msg_id = set_tx_id(_lastTel.msg_id, 1u);
+  }
+
+  _telFile = _sdManager.open(_telFilePath, FILE_APPEND);
+  if (!_telFile) {
+    _telFile = File{};
+    return false;
+  }
+
+  _uiFile = _sdManager.open(_uiFilePath, FILE_APPEND);
+  if (!_uiFile) {
+    _sdManager.close(_telFile);
+    _telFile = File{};
+    _uiFile = File{};
+    return false;
+  }
+
+  _lastTel.unix_time = unixTime;
+  _dateInitialized = true;
+  _telWriteCount = 0u;
+  _hasSdTimer = false;
+  _lastSdLogMs = 0u;
+  return true;
 }
 
-void NavManager::loop(uint32_t nowMs) {
-    if (_lastTelSendMs == 0u || (nowMs - _lastTelSendMs) >= _telPeriodMs) {
-        _lastTel.millis = nowMs;
-        if (SrvSendTel()) {
-            _lastTelSendMs = nowMs;
-        }
-    }
+inline bool NavManager::SrvSendTel() {
+  if (_srv2Cli == nullptr) {
+    return false;
+  }
 
-    if (_dateInitialized && _sdManager.isMounted() && _telFile) {
-        if (_lastSdLogMs == 0u || (nowMs - _lastSdLogMs) >= _sdPeriodMs) {
-            const uint32_t nextWriteCount = _telWriteCount + 1u;
-            const bool shouldFlush = (nextWriteCount % 64u) == 0u;
-            const size_t written = writePacket<MsgTelemetry>(_telFile, _lastTel, shouldFlush);
-            if (written == sizeof(_lastTel)) {
-                _telWriteCount = nextWriteCount;
-                _lastSdLogMs = nowMs;
-            }
-        }
-    }
+  _lastTel.msg_id &= ~0x80000000u;
+  return _srv2Cli(reinterpret_cast<const uint8_t*>(&_lastTel), sizeof(_lastTel));
 }
 
+inline bool NavManager::SrvSendUI() {
+  if (_srv2Cli == nullptr) {
+    return false;
+  }
 
-bool NavManager::appendUiRecordToSd() {
-    if (!_dateInitialized || !_sdManager.isMounted() || !_uiFile) {
-        return false;
+  _lastUI.msg_id |= 0x80000000u;
+  return _srv2Cli(reinterpret_cast<const uint8_t*>(&_lastUI), sizeof(_lastUI));
+}
+
+inline void NavManager::SrvRecvUI(const uint8_t* data, size_t length) {
+  if (data == nullptr || length != sizeof(MsgUI)) {
+    return;
+  }
+
+  if (!_dateInitialized) {
+    return;
+  }
+
+  MsgUI incomingUi {};
+  std::memcpy(&incomingUi, data, sizeof(MsgUI));
+
+  if ((incomingUi.msg_id & 0x80000000u) == 0u) {
+    return;
+  }
+
+  const uint16_t incomingTxId = get_tx_id(incomingUi.msg_id);
+  const uint16_t currentTxId  = get_tx_id(_lastTel.msg_id);
+
+  if (incomingTxId == static_cast<uint16_t>(currentTxId + 1u)) {
+    _lastUI = incomingUi;
+    _lastUI.msg_id |= 0x80000000u;
+    _lastTel.msg_id = set_tx_id(_lastTel.msg_id, incomingTxId);
+    appendUiRecordToSd();
+  } else if (incomingTxId != currentTxId) {
+    SrvSendUI();
+  }
+}
+
+inline void NavManager::sampleSensors(uint32_t nowMs) {
+  if (_gps != nullptr) {
+    if (!_dateInitialized && _gps->hasFix() && _gps->unixTime > 0u) {
+      SetDate(_gps->unixTime);
     }
+    setGpsData(nowMs, *_gps);
+  }
 
-    UiLogRecord record {};
-    record.tel = _lastTel;
-    record.ui  = _lastUI;
-
-    const size_t written = writePacket<UiLogRecord>(_uiFile, record, true);
-    return (written == sizeof(UiLogRecord));
+  if (_imu != nullptr) {
+    setImuData(nowMs, *_imu);
+  }
 }
 
-void NavManager::setGpsData(uint32_t nowMs, const DriverGps& gps) {
-    _lastTel.millis    = nowMs;
-    _lastTel.unix_time = gps.unixTime;
-    _lastTel.lat       = gps.latE7;
-    _lastTel.lon       = gps.lonE7;
-    _lastTel.sog       = gps.sogCentis;
-    _lastTel.cog       = gps.cogCentis;
-    _lastTel.gps_flags = gps.gpsFlags;
+inline void NavManager::processTelemetryTimer(uint32_t nowMs) {
+  if (!isPeriodElapsed(nowMs, _hasTelTimer, _lastTelSendMs, _telPeriodMs)) {
+    return;
+  }
+
+  _lastTel.millis = nowMs;
+  if (!SrvSendTel()) {
+    // Permite reintentar en el siguiente ciclo si el transporte no envió
+    _lastTelSendMs = nowMs;
+  }
 }
 
-void NavManager::setImuData(uint32_t nowMs, const DriverImu& imu) {
-    _lastTel.millis  = nowMs;
-    _lastTel.heading = imu.headingCentis;
-    _lastTel.roll    = imu.rollCentis;
-    _lastTel.pitch   = imu.pitchCentis;
-    _lastTel.gyro_x  = imu.gyroXCentis;
-    _lastTel.gyro_y  = imu.gyroYCentis;
-    _lastTel.gyro_z  = imu.gyroZCentis;
+inline void NavManager::processSdLogTimer(uint32_t nowMs) {
+  if (!_dateInitialized || !_sdManager.isMounted() || !_telFile) {
+    return;
+  }
+
+  if (!isPeriodElapsed(nowMs, _hasSdTimer, _lastSdLogMs, _sdPeriodMs)) {
+    return;
+  }
+
+  const uint32_t nextWriteCount = _telWriteCount + 1u;
+  const bool shouldFlush = (nextWriteCount % 64u) == 0u;
+  const size_t written = writePacket<MsgTelemetry>(_telFile, _lastTel, shouldFlush);
+  if (written == sizeof(_lastTel)) {
+    _telWriteCount = nextWriteCount;
+  }
 }
 
-void NavManager::setWaypoint(uint8_t index, int32_t latE7, int32_t lonE7) {
-    switch (index) {
-        case 0: _lastUI.wp0_lat = latE7; _lastUI.wp0_lon = lonE7; break;
-        case 1: _lastUI.wp1_lat = latE7; _lastUI.wp1_lon = lonE7; break;
-        case 2: _lastUI.wp2_lat = latE7; _lastUI.wp2_lon = lonE7; break;
-        case 3: _lastUI.wp3_lat = latE7; _lastUI.wp3_lon = lonE7; break;
-        case 4: _lastUI.wp4_lat = latE7; _lastUI.wp4_lon = lonE7; break;
-        case 5: _lastUI.wp5_lat = latE7; _lastUI.wp5_lon = lonE7; break;
-        default: break;
-    }
+inline void NavManager::loop(uint32_t nowMs) {
+  sampleSensors(nowMs);
+  processTelemetryTimer(nowMs);
+  processSdLogTimer(nowMs);
+}
+
+inline bool NavManager::appendUiRecordToSd() {
+  if (!_dateInitialized || !_sdManager.isMounted() || !_uiFile) {
+    return false;
+  }
+
+  UiLogRecord record {};
+  record.tel = _lastTel;
+  record.ui  = _lastUI;
+
+  const size_t written = writePacket<UiLogRecord>(_uiFile, record, true);
+  return (written == sizeof(UiLogRecord));
+}
+
+inline void NavManager::setGpsData(uint32_t nowMs, const DriverGps& gps) {
+  _lastTel.millis    = nowMs;
+  _lastTel.unix_time = gps.unixTime;
+  _lastTel.lat       = gps.latE7;
+  _lastTel.lon       = gps.lonE7;
+  _lastTel.sog       = gps.sogCentis;
+  _lastTel.cog       = gps.cogCentis;
+  _lastTel.gps_flags = gps.gpsFlags;
+}
+
+inline void NavManager::setImuData(uint32_t nowMs, const DriverImu& imu) {
+  _lastTel.millis  = nowMs;
+  _lastTel.heading = imu.headingCentis;
+  _lastTel.roll    = imu.rollCentis;
+  _lastTel.pitch   = imu.pitchCentis;
+  _lastTel.gyro_x  = imu.gyroXCentis;
+  _lastTel.gyro_y  = imu.gyroYCentis;
+  _lastTel.gyro_z  = imu.gyroZCentis;
+}
+
+inline void NavManager::setWaypoint(uint8_t index, int32_t latE7, int32_t lonE7) {
+  switch (index) {
+    case 0: _lastUI.wp0_lat = latE7; _lastUI.wp0_lon = lonE7; break;
+    case 1: _lastUI.wp1_lat = latE7; _lastUI.wp1_lon = lonE7; break;
+    case 2: _lastUI.wp2_lat = latE7; _lastUI.wp2_lon = lonE7; break;
+    case 3: _lastUI.wp3_lat = latE7; _lastUI.wp3_lon = lonE7; break;
+    case 4: _lastUI.wp4_lat = latE7; _lastUI.wp4_lon = lonE7; break;
+    case 5: _lastUI.wp5_lat = latE7; _lastUI.wp5_lon = lonE7; break;
+    default: break;
+  }
 }
