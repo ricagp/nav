@@ -113,7 +113,7 @@ const theme_menu          = document.getElementById('theme_menu');
 const led                 = document.getElementById('led');
 const ble_status_text_el  = document.getElementById('ble_status_text');
 const btn_ble_connect_el  = document.getElementById('btn_ble_connect');
-const line_status_text_el = document.getElementById('line_status_text');
+const race_line_status_text_el = document.getElementById('race_line_status_text');
 
 // Referencias de líneas de widgets (en snake_case según campos de MsgTelemetry y MsgUI)
 const line_lat_el         = document.getElementById('line_lat');
@@ -906,7 +906,7 @@ function init_map_canvas_interactions() {
     });
 }
 
-// Calcula marcación (0..359º) y distancia en metros desde un origen (o posición del barco) a un destino
+// Calcula marcación (0..359°) y distancia en metros desde un origen (o posición del barco) a un destino
 function compute_bearing_and_distance_from(lat1_e7, lon1_e7, lat2_e7, lon2_e7) {
     if (typeof lat1_e7 !== 'number' || typeof lon1_e7 !== 'number' ||
         !isFinite(lat1_e7) || !isFinite(lon1_e7)) {
@@ -1093,18 +1093,18 @@ function format_line(raw_value, field_name, extra = null) {
         return `<span class="fmt_val">Tx #${tx_num}</span>`;
     }
 
-    // TWA: muestra TWA <twa>º (o ---º), y si hay AWA de telemetría (extra) añade (diffº)
+    // TWA: muestra TWA <twa>° (o ---°), y si hay AWA de telemetría (extra) añade (diff°)
     if (key === 'TWA') {
         if (!is_valid_num) {
-            return make_line('TWA', '---', 'º', 'fmt_deg', false);
+            return make_line('TWA', '---', '°', 'fmt_deg', false);
         }
         const twa_deg = normalize_deg_0_359(raw_value / 100);
-        let html = make_line('TWA', String(twa_deg).padStart(3, '0'), 'º', 'fmt_deg', false);
+        let html = make_line('TWA', String(twa_deg).padStart(3, '0'), '°', 'fmt_deg', false);
         if (typeof extra === 'number' && isFinite(extra)) {
             const awa_deg = normalize_deg_0_359(extra / 100);
             const diff = signed_deg_diff(awa_deg, twa_deg);
             const sign = diff > 0 ? '+' : '';
-            html += `${sp}<span class="fmt_unit">(${sign}${diff}º)</span>`;
+            html += `${sp}<span class="fmt_unit">(${sign}${diff}°)</span>`;
         }
         return html;
     }
@@ -1135,23 +1135,23 @@ function format_line(raw_value, field_name, extra = null) {
             case 'AWS':
                 return make_line('AWS', '--.-', 'kn');
             case 'AWA':
-                return make_line('AWA', '---', 'º', 'fmt_deg', false);
+                return make_line('AWA', '---', '°', 'fmt_deg', false);
             case 'COG':
-                return make_line('COG', '---', 'º', 'fmt_deg', false);
+                return make_line('COG', '---', '°', 'fmt_deg', false);
             case 'ALIADE':
-                return make_line('BRG', '---', 'º', 'fmt_deg', false);
+                return make_line('BRG', '---', '°', 'fmt_deg', false);
             case 'ALIADE_LIVE':
-                return make_line('CMP', '---', 'º', 'fmt_deg', false);
+                return make_line('CMP', '---', '°', 'fmt_deg', false);
             case 'ROLL':
-                return make_line('HEEL', '---', 'º', 'fmt_deg', false);
+                return make_line('HEEL', '---', '°', 'fmt_deg', false);
             case 'PITCH':
-                return make_line('TRIM', '---', 'º', 'fmt_deg', false);
+                return make_line('TRIM', '---', '°', 'fmt_deg', false);
             case 'HEADING':
-                return make_line('HDG', '---', 'º', 'fmt_deg', false);
+                return make_line('HDG', '---', '°', 'fmt_deg', false);
             case 'LAT':
-                return `<span class="fmt_val">-</span><span class="fmt_deg">º</span>${sp}<span class="fmt_val">--.-</span><span class="fmt_unit">'N</span>`;
+                return `<span class="fmt_val">-</span><span class="fmt_deg">°</span>${sp}<span class="fmt_val">--.-</span><span class="fmt_unit">'N</span>`;
             case 'LON':
-                return `<span class="fmt_val">-</span><span class="fmt_deg">º</span>${sp}<span class="fmt_val">--.-</span><span class="fmt_unit">'E</span>`;
+                return `<span class="fmt_val">-</span><span class="fmt_deg">°</span>${sp}<span class="fmt_val">--.-</span><span class="fmt_unit">'E</span>`;
             case 'UNIX_TIME':
                 return make_line('UTC', '--:--:--');
             case 'SECS_START':
@@ -1179,26 +1179,26 @@ function format_line(raw_value, field_name, extra = null) {
         case 'HEADING': {
             const label_map = { COG: 'COG', AWA: 'AWA', ALIADE_LIVE: 'CMP', HEADING: 'HDG' };
             const normalized_deg = normalize_deg_0_359(raw_value / 100);
-            return make_line(label_map[key], String(normalized_deg).padStart(3, '0'), 'º', 'fmt_deg', false);
+            return make_line(label_map[key], String(normalized_deg).padStart(3, '0'), '°', 'fmt_deg', false);
         }
         case 'ALIADE': {
             const normalized_deg = normalize_deg_0_359(raw_value / 100);
-            let base = make_line('BRG', String(normalized_deg).padStart(3, '0'), 'º', 'fmt_deg', false);
+            let base = make_line('BRG', String(normalized_deg).padStart(3, '0'), '°', 'fmt_deg', false);
             if (typeof extra === 'number' && isFinite(extra)) {
                 const cog_deg = Math.round(extra / 100);
                 const delta = signed_deg_diff(cog_deg, normalized_deg);
                 const prefix = delta > 0 ? '+' : '';
-                base += `${sp}<span class="fmt_unit">(${prefix}${delta}º)</span>`;
+                base += `${sp}<span class="fmt_unit">(${prefix}${delta}°)</span>`;
             }
             return base;
         }
         case 'ROLL': {
             const deg = Math.round(raw_value / 100);
-            return make_line('HEEL', String(deg), 'º', 'fmt_deg', false);
+            return make_line('HEEL', String(deg), '°', 'fmt_deg', false);
         }
         case 'PITCH': {
             const deg = Math.round(raw_value / 100);
-            return make_line('TRIM', String(deg), 'º', 'fmt_deg', false);
+            return make_line('TRIM', String(deg), '°', 'fmt_deg', false);
         }
         case 'LAT':
         case 'LON': {
@@ -1213,7 +1213,7 @@ function format_line(raw_value, field_name, extra = null) {
                 whole_deg += 1;
             }
             const mins_str = String(Math.floor(rounded_tenths / 10)).padStart(2, '0') + '.' + (rounded_tenths % 10);
-            return `<span class="fmt_val">${whole_deg}</span><span class="fmt_deg">º</span>${sp}<span class="fmt_val">${mins_str}</span><span class="fmt_unit">'${hemi}</span>`;
+            return `<span class="fmt_val">${whole_deg}</span><span class="fmt_deg">°</span>${sp}<span class="fmt_val">${mins_str}</span><span class="fmt_unit">'${hemi}</span>`;
         }
         case 'UNIX_TIME': {
             if (raw_value <= 0) return make_line('UTC', '--:--:--');
@@ -1248,8 +1248,8 @@ function format_target_lines(target_id = 0) {
     line_target_id_el.innerHTML = `<span class="fmt_lbl">T${idx}</span>${sp}<span class="fmt_val">${wp_name}</span>`;
 
     const brg_str = (typeof bearing_deg === 'number' && isFinite(bearing_deg))
-        ? `${String(normalize_deg_0_359(bearing_deg)).padStart(3, '0')}º`
-        : '---º';
+        ? `${String(normalize_deg_0_359(bearing_deg)).padStart(3, '0')}°`
+        : '---°';
 
     let dist_str = '--- m';
     if (typeof dist_m === 'number' && isFinite(dist_m) && dist_m >= 0) {
@@ -1756,8 +1756,8 @@ function update_ble_ui(state_label = null) {
 function render_dashboard() {
     update_ble_ui();
 
-    if (line_status_text_el) {
-        line_status_text_el.innerHTML = format_line(client_tx_id, 'STATUS');
+    if (race_line_status_text_el) {
+        race_line_status_text_el.innerHTML = format_line(client_tx_id, 'STATUS');
     }
 
     // Fila 1: Posición (lat, lon) & Target (marcación/distancia al waypoint activo)
@@ -1816,9 +1816,9 @@ function update_live_twa_readout() {
     if (!live_twa_readout_el) return;
     if (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg)) {
         const norm = normalize_deg_0_359(live_aliade_deg);
-        live_twa_readout_el.innerText = 'TWA ' + String(norm).padStart(3, '0') + 'º';
+        live_twa_readout_el.innerText = 'TWA ' + String(norm).padStart(3, '0') + '°';
     } else {
-        live_twa_readout_el.innerText = 'TWA ---º';
+        live_twa_readout_el.innerText = 'TWA ---°';
     }
 }
 
@@ -1846,8 +1846,8 @@ function render_wind_samples_table() {
     }
     const rows_html = wind_samples.map((s) => {
         const twa_str = (typeof s.twa_deg === 'number' && isFinite(s.twa_deg))
-            ? `${String(s.twa_deg).padStart(3, '0')}º`
-            : '---º';
+            ? `${String(s.twa_deg).padStart(3, '0')}°`
+            : '---°';
         const tws_str = (typeof s.tws_kn === 'number' && isFinite(s.tws_kn))
             ? `${s.tws_kn.toFixed(1)} kn`
             : '--.- kn';

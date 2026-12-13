@@ -1,4 +1,5 @@
 {
+  "id": "./",
   "name": "ISHA - Tactical Regatta",
   "short_name": "ISHA",
   "description": "Tactical telemetry and regatta navigation interface over BLE",

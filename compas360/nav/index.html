@@ -13,34 +13,34 @@
 <body class="day_mode">
 
     <main>
-        <!-- CABECERA COMPACTA: ESTADO BLE / LÍNEA + MENÚ HAMBURGUESA -->
+        <!-- COMPACT HEADER: BLE / LINE STATUS + HAMBURGER MENU -->
         <div class="status_header">
             <div class="line_status_box">
                 <span id="led" class="led" title="Disconnected"></span>
                 <span id="ble_status_text" class="line_status_text">BLE: OFF</span>
                 <button type="button" id="btn_ble_connect" class="theme_btn" onclick="toggle_ble_connection()">Connect BLE</button>
-                <span id="line_status_text" class="line_status_text">LINE: NOT SET</span>
+                <span id="race_line_status_text" class="line_status_text">LINE: NOT SET</span>
             </div>
-            <button id="btn_hamburger" class="hamburger_btn" onclick="toggle_theme_menu(event)" aria-label="Display Mode Menu" title="Display Mode">
+            <button type="button" id="btn_hamburger" class="hamburger_btn" onclick="toggle_theme_menu(event)" aria-label="Display Mode Menu" title="Display Mode">
                 <span class="hamburger_line"></span>
                 <span class="hamburger_line"></span>
                 <span class="hamburger_line"></span>
             </button>
 
-            <!-- MENÚ DESPLEGABLE DE MODO (DAY / NIGHT / DARK) -->
+            <!-- DISPLAY MODE DROPDOWN MENU (DAY / NIGHT / DARK) -->
             <div id="theme_menu" class="theme_menu">
                 <div class="menu_header">DISPLAY MODE</div>
                 <div class="theme_row">
-                    <button id="btn_day" class="theme_btn selected" onclick="set_theme('day')">☀️ Day</button>
-                    <button id="btn_night" class="theme_btn" onclick="set_theme('night')">🌙 Night</button>
-                    <button id="btn_dark" class="theme_btn" onclick="set_theme('dark')">💻 Dark</button>
+                    <button type="button" id="btn_day" class="theme_btn selected" onclick="set_theme('day')">☀️ Day</button>
+                    <button type="button" id="btn_night" class="theme_btn" onclick="set_theme('night')">🌙 Night</button>
+                    <button type="button" id="btn_dark" class="theme_btn" onclick="set_theme('dark')">💻 Dark</button>
                 </div>
             </div>
         </div>
 
-        <!-- REJILLA PRINCIPAL: 4 FILAS X 2 COLUMNAS -->
+        <!-- MAIN GRID: 4 ROWS X 2 COLUMNS -->
         <div id="dashboard_grid" class="dashboard_grid">
-            <!-- FILA 1: POSICIÓN (lat/lon) & TARGET (target_id / wpX_lat, wpX_lon) -->
+            <!-- ROW 1: POSITION (lat/lon) & TARGET (target_id / wpX_lat, wpX_lon) -->
             <div id="widget_pos" class="widget_card toggle_card" data-row="1" onclick="toggle_view('map')">
                 <div id="line_lat" class="widget_line"></div>
                 <div id="line_lon" class="widget_line secondary"></div>
@@ -50,7 +50,7 @@
                 <div id="line_target_nav" class="widget_line secondary"></div>
             </div>
 
-            <!-- FILA 2: VIENTO (awa/aws) & TIEMPO/SALIDA (unix_time/secs_start) -->
+            <!-- ROW 2: WIND (awa/aws) & TIME/START (unix_time/secs_start) -->
             <div id="widget_wind" class="widget_card toggle_card" data-row="2" onclick="toggle_view('wind')">
                 <div id="line_awa" class="widget_line"></div>
                 <div id="line_aws" class="widget_line secondary"></div>
@@ -60,7 +60,7 @@
                 <div id="line_secs_start" class="widget_line secondary"></div>
             </div>
 
-            <!-- FILA 3: RUMBO/ALIDADA (cog/aliade) & ACTITUD (roll/pitch) -->
+            <!-- ROW 3: COURSE/ALIDADE (cog/aliade) & ATTITUDE (roll/pitch) -->
             <div id="widget_nav" class="widget_card" data-row="3">
                 <div id="line_cog" class="widget_line"></div>
                 <div id="line_aliade" class="widget_line secondary"></div>
@@ -70,7 +70,7 @@
                 <div id="line_pitch" class="widget_line secondary"></div>
             </div>
 
-            <!-- FILA 4: VELOCIDAD (sog/vmg) & PROA (aliade_live/heading) -->
+            <!-- ROW 4: SPEED (sog/vmg) & HEADING (aliade_live/heading) -->
             <div id="widget_spd" class="widget_card" data-row="4">
                 <div id="line_sog" class="widget_line"></div>
                 <div id="line_vmg" class="widget_line secondary"></div>
@@ -81,7 +81,7 @@
             </div>
         </div>
 
-        <!-- PANEL 1: MAPA (OCULTA FILAS 2 EN ADELANTE) -->
+        <!-- PANEL 1: MAP (HIDES ROWS 2 ONWARD) -->
         <div id="panel_map" class="sub_panel">
             <div class="map-view">
                 <div class="map-canvas-wrapper">
@@ -172,11 +172,11 @@
             </div>
         </div>
         
-        <!-- PANEL 3: MUESTRA DE VIENTO REAL / APARENTE (OCULTA FILAS 3 EN ADELANTE) -->
+        <!-- PANEL 3: APPARENT / TRUE WIND DISPLAY (HIDES ROWS 3 ONWARD) -->
         <div id="panel_wind" class="sub_panel">
             <div class="wind_form">
                 <div class="wind_row_top">
-                    <div id="live_twa_readout" class="dir_readout">TWA ---º</div>
+                    <div id="live_twa_readout" class="dir_readout">TWA ---°</div>
                     <select id="select_beaufort" aria-label="Beaufort" onchange="on_beaufort_change()">
                         <option value="1">F1</option>
                         <option value="2">F2</option>
@@ -203,9 +203,9 @@
                     </div>
                 </div>
                 <div class="tack_actions">
-                    <button class="btn_tack btn_port" onclick="sample_wind(1, false)">PORT</button>
-                    <button class="btn_tack btn_wind" onclick="sample_wind(0, true)">WIND</button>
-                    <button class="btn_tack btn_stbd" onclick="sample_wind(2, false)">STBD</button>
+                    <button type="button" class="btn_tack btn_port" onclick="sample_wind(1, false)">PORT</button>
+                    <button type="button" class="btn_tack btn_wind" onclick="sample_wind(0, true)">WIND</button>
+                    <button type="button" class="btn_tack btn_stbd" onclick="sample_wind(2, false)">STBD</button>
                 </div>
             </div>
             <div class="samples_table_wrap">
@@ -223,10 +223,16 @@
             </div>
         </div>
 
-        <!-- PANEL 4: GESTIÓN DE SALIDA (OCULTA FILAS 3 EN ADELANTE, MANTIENE FILAS 1 Y 2) -->
+        <!-- PANEL 4: START MANAGEMENT (HIDES ROWS 3 ONWARD, KEEPS ROWS 1 AND 2) -->
         <div id="panel_time" class="sub_panel">
             <h2>Start Management</h2>
             <p>Start timer countdown, sync &amp; line bias controls.</p>
+            <div class="theme_row">
+                <button type="button" id="btn_start_10" class="theme_btn">10</button>
+                <button type="button" id="btn_start_5" class="theme_btn">5</button>
+                <button type="button" id="btn_start_1" class="theme_btn">1</button>
+                <button type="button" id="btn_start_0" class="theme_btn">0</button>
+            </div>
         </div>
     </main>
 
