@@ -16,27 +16,13 @@
 #include "NavManager.h"
 
 //--- Instancias de drivers y gestores
-#ifndef SD_CHECK_INTERVAL_MS
-#define SD_CHECK_INTERVAL_MS 2000UL
-#endif
-
-DriverSd sd(5, SPI, static_cast<uint32_t>(SD_CHECK_INTERVAL_MS));
+DriverSd sd(5, SPI, 2000UL); // intervalo de 2s para comprobar si la SD está presente y montada
 DriverFlash flash;
 DriverImuLsm303 imuLsm303(Wire);
 DriverImu& imuManager = imuLsm303;
-
-#ifndef GPS_SAMPLE_COUNT
-#define GPS_SAMPLE_COUNT 5U
-#endif
-
-DriverGpsBz181 gpsBz181(Serial2, 0UL, static_cast<uint8_t>(GPS_SAMPLE_COUNT));
+DriverGpsBz181 gpsBz181(Serial2, 0UL, 5U); // 5 muestras para filtrar la posición
 DriverGps& gpsManager = gpsBz181;
-
-#ifndef DISPLAY_INTERVAL_MS
-#define DISPLAY_INTERVAL_MS 250UL
-#endif
-
-DriverDisplaySsd1306 oled(0x3C, static_cast<uint32_t>(DISPLAY_INTERVAL_MS));
+DriverDisplaySsd1306 oled(0x3C, 250UL); // intervalo de refresco de 250ms
 
 #if defined(USE_COMMS_BLE)
   DriverCommsBle bleComms;
@@ -113,55 +99,54 @@ void applyWaypointsFromFlash(const DriverFlash& cfg, NavManager& nav) {
     }
 }
 
-void logRegisteredDrivers() {
+void logDriversStatus() {
+    static bool firstTime = true;
+    static unsigned int lastErr[kDriverCount] = {0u};
+    static char lastStatus0[kDriverCount][32] = {{'\0'}};
+    static char lastStatus1[kDriverCount][32] = {{'\0'}};
+    static char lastStatus2[kDriverCount][32] = {{'\0'}};
+
     for (size_t i = 0; i < kDriverCount; ++i) {
         const Driver* drv = kDrivers[i];
-        if (drv != nullptr) {
-            Serial.printf("[DRV] #%u type='%s' model='%s'\n",
+        if (drv == nullptr) {
+            continue;
+        }
+
+        const unsigned int err = drv->getError();
+
+        const char* s0 = drv->getStatus(0);
+        const char* s1 = drv->getStatus(1);
+        const char* s2 = drv->getStatus(2);
+        if (s0 == nullptr) s0 = "";
+        if (s1 == nullptr) s1 = "";
+        if (s2 == nullptr) s2 = "";
+
+        const bool statusChanged = (std::strcmp(lastStatus0[i], s0) != 0) ||
+                                   (std::strcmp(lastStatus1[i], s1) != 0) ||
+                                   (std::strcmp(lastStatus2[i], s2) != 0);
+
+        if (firstTime || lastErr[i] != err || statusChanged) {
+            lastErr[i] = err;
+            std::snprintf(lastStatus0[i], sizeof(lastStatus0[i]), "%s", s0);
+            std::snprintf(lastStatus1[i], sizeof(lastStatus1[i]), "%s", s1);
+            std::snprintf(lastStatus2[i], sizeof(lastStatus2[i]), "%s", s2);
+
+            Serial.printf("[DRV] #%u type='%s' model='%s' s0='%s' s1='%s' s2='%s' err=%u (%s)\n",
                           static_cast<unsigned>(i),
                           drv->getType(),
-                          drv->getModel());
+                          drv->getModel(),
+                          lastStatus0[i],
+                          lastStatus1[i],
+                          lastStatus2[i],
+                          err,
+                          drv->decodeError());
         }
     }
+
+    firstTime = false;
 }
 
-void logSdStatus() {
-    static int lastStatus = -1;
-    const int currentStatus = sd.getStatusCode();
 
-    if (currentStatus == lastStatus) {
-        return;
-    }
-    lastStatus = currentStatus;
-
-    if (sd.hasError()) {
-        Serial.printf("[SD] Estado='%s' Tipo='%s' Error=%u (%s)\n",
-                      sd.getStatus(0),
-                      sd.getStatus(1),
-                      sd.getError(),
-                      sd.decodeError());
-    } else {
-        Serial.printf("[SD] Estado='%s' Tipo='%s'\n",
-                      sd.getStatus(0),
-                      sd.getStatus(1));
-    }
-}
-
-void logGpsErrorIfChanged() {
-    static DriverGps::ErrorCode lastErr = DriverGps::GPS_ERR_OK;
-    const DriverGps::ErrorCode currentErr = gpsManager.getGpsError();
-
-    if (currentErr == lastErr) {
-        return;
-    }
-    lastErr = currentErr;
-
-    if (currentErr != DriverGps::GPS_ERR_OK) {
-        Serial.printf("[GPS][ERR] Codigo=%u (%s)\n",
-                      static_cast<unsigned>(currentErr),
-                      gpsManager.getGpsErrorLiteral());
-    }
-}
 
 void updateDisplayTelemetry() {
     char buf[48];
@@ -189,7 +174,6 @@ void setup() {
     Wire.begin();
     delay(1000);
     Serial.println("\n--- INICIANDO SISTEMA DE TELEMETRÍA MARINA ESP32 ---");
-    logRegisteredDrivers();
 
     if (!oled.begin()) {
         Serial.println("[WARN] No se pudo inicializar DriverDisplaySsd1306.");
@@ -212,14 +196,9 @@ void setup() {
     }
 
     sd.begin();
-    logSdStatus();
 
-    if (!imuManager.begin()) {
-        Serial.println("[ERROR] No se pudo detectar el sensor LSM303.");
-    } else if (!imuManager.calibrate()) {
-        Serial.println("[WARN] Sensor LSM303 inicializado, pero falló la calibración.");
-    } else {
-        Serial.println("[IMU] Sensor LSM303 inicializado y calibrado correctamente.");
+    if (imuManager.begin()) {
+        imuManager.calibrate();
     }
 
     if (configLoaded) {
@@ -274,28 +253,14 @@ void setup() {
     }
 
     gpsBz181.setup(16, 17, DriverGpsBz181::DEFAULT_BAUD_RATE);
-    if (!gpsBz181.begin()) {
-        Serial.printf("[ERROR] Fallo al iniciar DriverGpsBz181: %u (%s)\n",
-                      static_cast<unsigned>(gpsBz181.getGpsError()),
-                      gpsBz181.getGpsErrorLiteral());
-    } else if (!gpsBz181.configure(false)) {
-        Serial.printf("[WARN] DriverGpsBz181 iniciado, pero falló configure(false): %u (%s)\n",
-                      static_cast<unsigned>(gpsBz181.getGpsError()),
-                      gpsBz181.getGpsErrorLiteral());
-    } else {
-        Serial.printf("[GPS] DriverGpsBz181 iniciado y configurado en RAM (muestras=%u). Esperando cobertura...\n",
-                      static_cast<unsigned>(gpsBz181.getSampleCount()));
+    if (gpsBz181.begin()) {
+        gpsBz181.configure(false);
     }
 
     oled.setLine(0, "Sistema Listo");
-    if (sd.isMounted()) {
-        char sdLine[32];
-        std::snprintf(sdLine, sizeof(sdLine), "SD: %s (%s)", sd.getStatus(0), sd.getStatus(1));
-        oled.setLine(1, sdLine);
-    } else {
-        oled.setLine(1, sd.decodeError());
-    }
+    oled.setLine(1, sd.decodeError());
     oled.flush();
+    logDriversStatus();
 
     Serial.println("--- SISTEMA LISTO Y EN BUCLE DE ADQUISICIÓN ---\n");
 }
@@ -303,16 +268,13 @@ void setup() {
 //------------------------------
 
 void loop() {
-    sd.loop();
-    logSdStatus();
-
-    comms.loop();
-    gpsManager.loop();
-    logGpsErrorIfChanged();
-    imuManager.loop();
+    for (size_t i = 0; i < kDriverCount; ++i) {
+        Driver* drv = kDrivers[i];
+        if (drv != nullptr) {
+            drv->loop();
+        }
+    }
 
     navManager.loop();
-
-    updateDisplayTelemetry();
-    oled.loop();
+    logDriversStatus();
 }
