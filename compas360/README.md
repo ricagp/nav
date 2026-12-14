@@ -1,5 +1,13 @@
 # Funciones de `app_2.js` organizadas por tema
 
+## Formateo
+* **`format_deg_min_axis(deg_val, is_lat)`:** Formatea coordenadas de ejes de la retícula en grados y minutos decimales con hemisferio (`N/S/E/W`).
+* **`format_fix_coords_text(lat_e7, lon_e7)`:** Formatea un par de coordenadas como texto resumido de fijación para `BRG1` y `BRG2`.
+* **`format_line(raw_value, field_name, extra)`:** Formatea en HTML los distintos campos de telemetría y estado (`STATUS`, `TWA`, `TWS`, `SOG`, `COG`, `LAT`, `LON`, `UNIX_TIME`, `SECS_START`, etc.).
+* **`format_target_lines(target_id)`:** Actualiza las dos líneas del widget de objetivo (`T<id>` y nombre, junto con marcación y distancia).
+* **`format_sample_clock()`:** Genera la marca horaria (`HH:MM:SS`) para una muestra usando la hora UTC de telemetría/UI o el reloj local.
+
+
 ## Interfaz, temas y navegación entre vistas
 
 * **`toggle_theme_menu(event)`:** Abre o cierra el menú desplegable de modos visuales evitando que el clic se propague al documento.
@@ -19,7 +27,6 @@
 * **`sync_leaflet_with_canvas_view(width_px, height_px)`:** Ajusta el centro, zoom y escalado del mapa Leaflet para alinearlo con la escala del plóter en canvas.
 * **`e7_to_canvas_xy(lat_e7, lon_e7, width_px, height_px)`:** Transforma coordenadas geográficas `1e7` a píxeles `(x, y)` dentro del canvas.
 * **`canvas_xy_to_e7(x_px, y_px, width_px, height_px)`:** Transforma píxeles `(x, y)` del canvas de vuelta a coordenadas geográficas `1e7`.
-* **`format_deg_min_axis(deg_val, is_lat)`:** Formatea coordenadas de ejes de la retícula en grados y minutos decimales con hemisferio (`N/S/E/W`).
 * **`choose_grid_step_deg(m_per_deg, px_per_nm, min_px_spacing)`:** Selecciona un espaciado legible en grados para los meridianos y paralelos según la escala actual.
 * **`choose_ring_step_nm(px_per_nm, min_px_spacing)`:** Selecciona el intervalo en millas náuticas entre anillos concéntricos de distancia.
 * **`get_map_palette()`:** Obtiene los colores del tema activo desde las variables CSS del `body`.
@@ -37,7 +44,6 @@
 * **`get_waypoint_pair(index)`:** Obtiene `{ lat, lon }` en escala `1e7` de un waypoint desde `ui_state`.
 * **`e7_to_signed_deg_min(val_e7, min_decimals)`:** Convierte un valor `1e7` en grados enteros con signo y minutos decimales.
 * **`signed_deg_min_to_e7(deg_raw, min_raw)`:** Convierte grados con signo y minutos decimales de vuelta a entero `1e7`.
-* **`format_fix_coords_text(lat_e7, lon_e7)`:** Formatea un par de coordenadas como texto resumido de fijación para `BRG1` y `BRG2`.
 * **`write_e7_to_coord_inputs(lat_e7, lon_e7)`:** Rellena los campos numéricos de latitud y longitud del editor de waypoints o los limpia si no hay coordenadas válidas.
 * **`load_waypoint_into_editor(index, init_brg1)`:** Carga un waypoint en el editor, reinicia `BRG2` y opcionalmente inicializa `BRG1` y la distancia desde el barco.
 * **`select_waypoint_slot(index)`:** Selecciona y carga en el editor la ranura de waypoint indicada (`0` a `5`).
@@ -54,8 +60,6 @@
 
 * **`normalize_deg_0_359(deg)`:** Normaliza un ángulo en grados al rango entero `0..359`.
 * **`signed_deg_diff(a_deg, b_deg)`:** Calcula la diferencia angular con signo entre dos rumbos en el rango `-180..+180`.
-* **`format_line(raw_value, field_name, extra)`:** Formatea en HTML los distintos campos de telemetría y estado (`STATUS`, `TWA`, `TWS`, `SOG`, `COG`, `LAT`, `LON`, `UNIX_TIME`, `SECS_START`, etc.).
-* **`format_target_lines(target_id)`:** Actualiza las dos líneas del widget de objetivo (`T<id>` y nombre, junto con marcación y distancia).
 * **`update_ble_ui(state_label)`:** Actualiza el texto de estado BLE y la etiqueta del botón `Connect BLE` / `Disconnect`.
 * **`render_dashboard()`:** Redibuja el estado BLE/transmisión, todas las tarjetas de la rejilla de 4×2 y el panel activo si corresponde.
 
@@ -64,7 +68,6 @@
 * **`update_slider_readout()`:** Actualiza la lectura numérica en nudos (`kn`) del deslizador de velocidad del viento.
 * **`on_beaufort_change()`:** Ajusta el rango mínimo/máximo, etiquetas y valor central del deslizador según la fuerza Beaufort seleccionada (`F1`–`F12`).
 * **`update_live_twa_readout()`:** Refresca el marcador superior de `TWA` en el panel de viento con el rumbo vivo del compás.
-* **`format_sample_clock()`:** Genera la marca horaria (`HH:MM:SS`) para una muestra usando la hora UTC de telemetría/UI o el reloj local.
 * **`render_wind_samples_table()`:** Construye y pinta las filas de la tabla histórica de muestras de viento.
 * **`load_stored_wind_samples()`:** Recupera las muestras de viento guardadas en `localStorage` al iniciar y renderiza la tabla.
 * **`sample_wind(tack_code, commit_true_wind)`:** Registra una muestra (`PORT`, `WIND` o `STBD`), actualiza `ui_state` si se fija viento real (`WIND`), guarda en `localStorage` y envía por BLE si procede.

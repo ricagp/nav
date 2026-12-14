@@ -178,10 +178,10 @@
                 <div class="wind_row_top">
                     <div id="live_twa_readout" class="dir_readout">TWA ---°</div>
                     <select id="select_beaufort" aria-label="Beaufort" onchange="on_beaufort_change()">
-                        <option value="1">F1</option>
+                        <option value="1" selected>F1</option>
                         <option value="2">F2</option>
                         <option value="3">F3</option>
-                        <option value="4" selected>F4</option>
+                        <option value="4">F4</option>
                         <option value="5">F5</option>
                         <option value="6">F6</option>
                         <option value="7">F7</option>
@@ -193,12 +193,12 @@
                     </select>
                     <div class="slider_box">
                         <div class="slider_header">
-                            <span id="slider_aws_readout">13.5 kn</span>
+                            <span id="slider_aws_readout">2.0 kn</span>
                         </div>
-                        <input type="range" id="slider_aws" class="wind_slider" min="11" max="16" step="0.1" value="13.5" oninput="on_wind_slider_input()">
+                        <input type="range" id="slider_aws" class="wind_slider" min="0" max="4" step="0.1" value="2.0" oninput="update_slider_readout()">
                         <div class="slider_bounds">
-                            <span id="slider_min_label">11.0 kn</span>
-                            <span id="slider_max_label">16.0 kn</span>
+                            <span id="slider_min_label">0.0 kn</span>
+                            <span id="slider_max_label">4.0 kn</span>
                         </div>
                     </div>
                 </div>
@@ -236,6 +236,8 @@
         </div>
     </main>
 
+    <script src="format.js"></script>
+    <script src="wind.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

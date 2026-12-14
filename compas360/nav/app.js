@@ -29,9 +29,6 @@ const WAYPOINT_NAMES = [
     'Aux'
 ];
 
-const MAX_WIND_SAMPLES = 20;
-const WIND_SAMPLES_STORAGE_KEY = 'isha_wind_samples_v1';
-
 // Estado espejo de struct MsgTelemetry (64 bytes, little-endian)
 const tel_state = {
     msg_id:    0,
@@ -80,7 +77,6 @@ let pending_ui_state = null;  // Copia del MsgUI pendiente si vamos por delante 
 // Variables auxiliares locales de interfaz
 let selected_wp_index = 0;
 let live_aliade_deg   = null;
-let wind_samples      = [];
 
 // Estado local del panel de waypoints (alidada y triangulación)
 let wayp_panel_opened = false;
@@ -147,29 +143,6 @@ const wp_brg2_val_el      = document.getElementById('wp_brg2_val');
 const wp_brg2_fix_el      = document.getElementById('wp_brg2_fix');
 const btn_lock_brg2_el    = document.getElementById('btn_lock_brg2');
 const wp_brg2_dist_val_el = document.getElementById('wp_brg2_dist_val');
-
-const BEAUFORT_RANGES = {
-    1:  { min: 0.0,  max: 4.0 },
-    2:  { min: 4.0,  max: 7.0 },
-    3:  { min: 7.0,  max: 11.0 },
-    4:  { min: 11.0, max: 16.0 },
-    5:  { min: 16.0, max: 21.0 },
-    6:  { min: 21.0, max: 27.0 },
-    7:  { min: 27.0, max: 33.0 },
-    8:  { min: 33.0, max: 40.0 },
-    9:  { min: 40.0, max: 47.0 },
-    10: { min: 47.0, max: 55.0 },
-    11: { min: 55.0, max: 63.0 },
-    12: { min: 63.0, max: 80.0 }
-};
-
-const select_beaufort_el    = document.getElementById('select_beaufort');
-const slider_aws_el         = document.getElementById('slider_aws');
-const slider_min_label_el   = document.getElementById('slider_min_label');
-const slider_max_label_el   = document.getElementById('slider_max_label');
-const slider_aws_readout_el = document.getElementById('slider_aws_readout');
-const live_twa_readout_el   = document.getElementById('live_twa_readout') || document.getElementById('live_awa_readout');
-const wind_samples_tbody_el = document.getElementById('wind_samples_tbody');
 
 const map_canvas_el = document.getElementById('map-canvas');
 const map_ctx       = map_canvas_el ? map_canvas_el.getContext('2d') : null;
@@ -548,20 +521,6 @@ function canvas_xy_to_e7(x_px, y_px, width_px, height_px) {
         lat_e7: Math.round(lat_deg * 10000000),
         lon_e7: Math.round(lon_deg * 10000000)
     };
-}
-
-function format_deg_min_axis(deg_val, is_lat) {
-    const hemi = is_lat ? (deg_val >= 0 ? 'N' : 'S') : (deg_val >= 0 ? 'E' : 'W');
-    const abs_deg = Math.abs(deg_val);
-    let whole_deg = Math.floor(abs_deg);
-    let tenths = Math.round((abs_deg - whole_deg) * 600);
-    if (tenths >= 600) {
-        tenths = 0;
-        whole_deg += 1;
-    }
-    const deg_str = is_lat ? String(whole_deg) : String(whole_deg).padStart(3, '0');
-    const min_str = String(Math.floor(tenths / 10)).padStart(2, '0') + '.' + (tenths % 10);
-    return `${deg_str}°${min_str}'${hemi}`;
 }
 
 function choose_grid_step_deg(m_per_deg, px_per_nm, min_px_spacing = 68) {
@@ -979,16 +938,6 @@ function signed_deg_min_to_e7(deg_raw, min_raw) {
     return Math.round(decimal_deg * 10000000);
 }
 
-function format_fix_coords_text(lat_e7, lon_e7) {
-    if (typeof lat_e7 !== 'number' || typeof lon_e7 !== 'number' ||
-        !isFinite(lat_e7) || !isFinite(lon_e7)) {
-        return '(-° --.-\'N · -° --.-\'E)';
-    }
-    const lat_str = format_line(lat_e7, 'LAT').replace(/<[^>]+>/g, '');
-    const lon_str = format_line(lon_e7, 'LON').replace(/<[^>]+>/g, '');
-    return `(${lat_str} · ${lon_str})`;
-}
-
 // Proyecta un punto desde (lat_e7, lon_e7) con marcación (deg) y distancia (metros)
 function destination_from_bearing_dist(lat_e7, lon_e7, bearing_deg, dist_m) {
     if (typeof lat_e7 !== 'number' || typeof lon_e7 !== 'number' ||
@@ -1069,198 +1018,6 @@ function intersect_two_rays(lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_d
         dist1_m: t1,
         dist2_m: t2
     };
-}
-
-// Función unificada de formateo usando nombres de campos C
-function format_line(raw_value, field_name, extra = null) {
-    const key = String(field_name || '').trim().toUpperCase();
-    const sp = '<span class="fmt_space"></span>';
-    const is_valid_num = typeof raw_value === 'number' && isFinite(raw_value);
-
-    const make_line = (label, val_str, unit_str = '', unit_class = 'fmt_unit', space_before_unit = true) => {
-        const lbl_html = label ? `<span class="fmt_lbl">${label}</span>${sp}` : '';
-        const unit_html = unit_str ? `${space_before_unit ? sp : ''}<span class="${unit_class}">${unit_str}</span>` : '';
-        return `${lbl_html}<span class="fmt_val">${val_str}</span>${unit_html}`;
-    };
-
-    if (key === 'STATUS') {
-        if (!ble_connected) {
-            return `<span class="fmt_val">Offline</span>`;
-        }
-        const tx_num = (pending_ui_state !== null)
-            ? get_tx_id(pending_ui_state.msg_id)
-            : (is_valid_num ? raw_value : client_tx_id);
-        return `<span class="fmt_val">Tx #${tx_num}</span>`;
-    }
-
-    // TWA: muestra TWA <twa>° (o ---°), y si hay AWA de telemetría (extra) añade (diff°)
-    if (key === 'TWA') {
-        if (!is_valid_num) {
-            return make_line('TWA', '---', '°', 'fmt_deg', false);
-        }
-        const twa_deg = normalize_deg_0_359(raw_value / 100);
-        let html = make_line('TWA', String(twa_deg).padStart(3, '0'), '°', 'fmt_deg', false);
-        if (typeof extra === 'number' && isFinite(extra)) {
-            const awa_deg = normalize_deg_0_359(extra / 100);
-            const diff = signed_deg_diff(awa_deg, twa_deg);
-            const sign = diff > 0 ? '+' : '';
-            html += `${sp}<span class="fmt_unit">(${sign}${diff}°)</span>`;
-        }
-        return html;
-    }
-
-    // TWS: muestra TWS <tws> kn (o --.- kn), y si hay AWS de telemetría (extra) añade (diff kn)
-    if (key === 'TWS') {
-        if (!is_valid_num) {
-            return make_line('TWS', '--.-', 'kn');
-        }
-        const tws_kn = raw_value / 100;
-        const tws_str = (Math.round(tws_kn * 10) / 10).toFixed(1);
-        let html = make_line('TWS', tws_str, 'kn');
-        if (typeof extra === 'number' && isFinite(extra)) {
-            const aws_kn = extra / 100;
-            const diff_kn = Number((aws_kn - tws_kn).toFixed(1));
-            const sign = diff_kn > 0 ? '+' : '';
-            html += `${sp}<span class="fmt_unit">(${sign}${diff_kn.toFixed(1)} kn)</span>`;
-        }
-        return html;
-    }
-
-    if (!is_valid_num) {
-        switch (key) {
-            case 'SOG':
-                return make_line('SOG', '--.-', 'kn');
-            case 'VMG':
-                return make_line('VMG', '--.-', 'kn');
-            case 'AWS':
-                return make_line('AWS', '--.-', 'kn');
-            case 'AWA':
-                return make_line('AWA', '---', '°', 'fmt_deg', false);
-            case 'COG':
-                return make_line('COG', '---', '°', 'fmt_deg', false);
-            case 'ALIADE':
-                return make_line('BRG', '---', '°', 'fmt_deg', false);
-            case 'ALIADE_LIVE':
-                return make_line('CMP', '---', '°', 'fmt_deg', false);
-            case 'ROLL':
-                return make_line('HEEL', '---', '°', 'fmt_deg', false);
-            case 'PITCH':
-                return make_line('TRIM', '---', '°', 'fmt_deg', false);
-            case 'HEADING':
-                return make_line('HDG', '---', '°', 'fmt_deg', false);
-            case 'LAT':
-                return `<span class="fmt_val">-</span><span class="fmt_deg">°</span>${sp}<span class="fmt_val">--.-</span><span class="fmt_unit">'N</span>`;
-            case 'LON':
-                return `<span class="fmt_val">-</span><span class="fmt_deg">°</span>${sp}<span class="fmt_val">--.-</span><span class="fmt_unit">'E</span>`;
-            case 'UNIX_TIME':
-                return make_line('UTC', '--:--:--');
-            case 'SECS_START':
-                return make_line('START', '--:--:--');
-            default:
-                return make_line(key, '--');
-        }
-    }
-
-    switch (key) {
-        case 'SOG':
-        case 'VMG':
-        case 'AWS': {
-            const knots = raw_value / 100;
-            const rounded = (Math.round(knots * 10) / 10).toFixed(1);
-            const neg = rounded.startsWith('-');
-            const unsigned = neg ? rounded.slice(1) : rounded;
-            const [int_part, dec_part] = unsigned.split('.');
-            const padded = (neg ? '-' : '') + int_part.padStart(2, '0') + (dec_part ? '.' + dec_part : '');
-            return make_line(key, padded, 'kn');
-        }
-        case 'COG':
-        case 'AWA':
-        case 'ALIADE_LIVE':
-        case 'HEADING': {
-            const label_map = { COG: 'COG', AWA: 'AWA', ALIADE_LIVE: 'CMP', HEADING: 'HDG' };
-            const normalized_deg = normalize_deg_0_359(raw_value / 100);
-            return make_line(label_map[key], String(normalized_deg).padStart(3, '0'), '°', 'fmt_deg', false);
-        }
-        case 'ALIADE': {
-            const normalized_deg = normalize_deg_0_359(raw_value / 100);
-            let base = make_line('BRG', String(normalized_deg).padStart(3, '0'), '°', 'fmt_deg', false);
-            if (typeof extra === 'number' && isFinite(extra)) {
-                const cog_deg = Math.round(extra / 100);
-                const delta = signed_deg_diff(cog_deg, normalized_deg);
-                const prefix = delta > 0 ? '+' : '';
-                base += `${sp}<span class="fmt_unit">(${prefix}${delta}°)</span>`;
-            }
-            return base;
-        }
-        case 'ROLL': {
-            const deg = Math.round(raw_value / 100);
-            return make_line('HEEL', String(deg), '°', 'fmt_deg', false);
-        }
-        case 'PITCH': {
-            const deg = Math.round(raw_value / 100);
-            return make_line('TRIM', String(deg), '°', 'fmt_deg', false);
-        }
-        case 'LAT':
-        case 'LON': {
-            const is_lat = key === 'LAT';
-            const deg = raw_value / 10000000;
-            const hemi = is_lat ? (deg >= 0 ? 'N' : 'S') : (deg >= 0 ? 'E' : 'W');
-            const abs_deg = Math.abs(deg);
-            let whole_deg = Math.floor(abs_deg);
-            let rounded_tenths = Math.round((abs_deg - whole_deg) * 600);
-            if (rounded_tenths >= 600) {
-                rounded_tenths = 0;
-                whole_deg += 1;
-            }
-            const mins_str = String(Math.floor(rounded_tenths / 10)).padStart(2, '0') + '.' + (rounded_tenths % 10);
-            return `<span class="fmt_val">${whole_deg}</span><span class="fmt_deg">°</span>${sp}<span class="fmt_val">${mins_str}</span><span class="fmt_unit">'${hemi}</span>`;
-        }
-        case 'UNIX_TIME': {
-            if (raw_value <= 0) return make_line('UTC', '--:--:--');
-            const d = new Date(raw_value * 1000);
-            const hh = String(d.getUTCHours()).padStart(2, '0');
-            const mm = String(d.getUTCMinutes()).padStart(2, '0');
-            const ss = String(d.getUTCSeconds()).padStart(2, '0');
-            return make_line('UTC', `${hh}:${mm}:${ss}`);
-        }
-        case 'SECS_START': {
-            const sign = raw_value < 0 ? '-' : '+';
-            const abs_secs = Math.floor(Math.abs(raw_value));
-            const hh = String(Math.floor(abs_secs / 3600)).padStart(2, '0');
-            const mm = String(Math.floor((abs_secs % 3600) / 60)).padStart(2, '0');
-            const ss = String(abs_secs % 60).padStart(2, '0');
-            return make_line('START', `${sign}${hh}:${mm}:${ss}`);
-        }
-        default:
-            return make_line(key, String(raw_value));
-    }
-}
-
-function format_target_lines(target_id = 0) {
-    const sp = '<span class="fmt_space"></span>';
-    const idx = (typeof target_id === 'number' && isFinite(target_id) && target_id >= 0 && target_id <= 5)
-        ? Math.floor(target_id)
-        : 0;
-    const wp_name = get_waypoint_name(idx);
-    const wp = get_waypoint_pair(idx);
-    const { bearing_deg, dist_m } = compute_waypoint_bearing_and_distance(wp.lat, wp.lon);
-
-    line_target_id_el.innerHTML = `<span class="fmt_lbl">T${idx}</span>${sp}<span class="fmt_val">${wp_name}</span>`;
-
-    const brg_str = (typeof bearing_deg === 'number' && isFinite(bearing_deg))
-        ? `${String(normalize_deg_0_359(bearing_deg)).padStart(3, '0')}°`
-        : '---°';
-
-    let dist_str = '--- m';
-    if (typeof dist_m === 'number' && isFinite(dist_m) && dist_m >= 0) {
-        if (dist_m >= 1000) {
-            dist_str = `${(dist_m / 1000).toFixed(2)} km`;
-        } else {
-            dist_str = `${Math.round(dist_m)} m`;
-        }
-    }
-
-    line_target_nav_el.innerHTML = `<span class="fmt_val">${brg_str}</span>${sp}<span class="fmt_unit">/ ${dist_str}</span>`;
 }
 
 // Decodifica struct MsgTelemetry (64 bytes, little-endian)
@@ -1790,137 +1547,6 @@ function render_dashboard() {
     }
     if (active_view === 'map') {
         render_map_canvas();
-    }
-}
-
-function update_slider_readout() {
-    const val = parseFloat(slider_aws_el.value);
-    if (!isNaN(val)) {
-        slider_aws_readout_el.innerText = val.toFixed(1) + ' kn';
-    }
-}
-
-function on_beaufort_change() {
-    const force = Number(select_beaufort_el.value);
-    const range = BEAUFORT_RANGES[force] || BEAUFORT_RANGES[4];
-    slider_aws_el.min = String(range.min);
-    slider_aws_el.max = String(range.max);
-    const mid = Number(((range.min + range.max) / 2).toFixed(1));
-    slider_aws_el.value = String(mid);
-    slider_min_label_el.innerText = range.min.toFixed(1) + ' kn';
-    slider_max_label_el.innerText = (force === 12 ? '≥' : '') + range.max.toFixed(1) + ' kn';
-    update_slider_readout();
-}
-
-function update_live_twa_readout() {
-    if (!live_twa_readout_el) return;
-    if (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg)) {
-        const norm = normalize_deg_0_359(live_aliade_deg);
-        live_twa_readout_el.innerText = 'TWA ' + String(norm).padStart(3, '0') + '°';
-    } else {
-        live_twa_readout_el.innerText = 'TWA ---°';
-    }
-}
-
-function format_sample_clock() {
-    const unix_time = tel_state.unix_time || ui_state.unix_time;
-    if (typeof unix_time === 'number' && isFinite(unix_time) && unix_time > 0) {
-        const d = new Date(unix_time * 1000);
-        const hh = String(d.getUTCHours()).padStart(2, '0');
-        const mm = String(d.getUTCMinutes()).padStart(2, '0');
-        const ss = String(d.getUTCSeconds()).padStart(2, '0');
-        return `${hh}:${mm}:${ss}`;
-    }
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
-    const ss = String(now.getSeconds()).padStart(2, '0');
-    return `${hh}:${mm}:${ss}`;
-}
-
-function render_wind_samples_table() {
-    if (!wind_samples_tbody_el) return;
-    if (!Array.isArray(wind_samples) || wind_samples.length === 0) {
-        wind_samples_tbody_el.innerHTML = '';
-        return;
-    }
-    const rows_html = wind_samples.map((s) => {
-        const twa_str = (typeof s.twa_deg === 'number' && isFinite(s.twa_deg))
-            ? `${String(s.twa_deg).padStart(3, '0')}°`
-            : '---°';
-        const tws_str = (typeof s.tws_kn === 'number' && isFinite(s.tws_kn))
-            ? `${s.tws_kn.toFixed(1)} kn`
-            : '--.- kn';
-        const tack_label = s.tack === 1 ? 'PORT' : (s.tack === 2 ? 'STBD' : 'WIND');
-        return `<tr><td>${s.time_str}</td><td>${twa_str}</td><td>${tws_str}</td><td>${tack_label}</td></tr>`;
-    }).join('');
-    wind_samples_tbody_el.innerHTML = rows_html;
-}
-
-function load_stored_wind_samples() {
-    try {
-        const raw_json = localStorage.getItem(WIND_SAMPLES_STORAGE_KEY);
-        if (raw_json) {
-            const parsed = JSON.parse(raw_json);
-            if (Array.isArray(parsed)) {
-                wind_samples = parsed.slice(0, MAX_WIND_SAMPLES);
-            }
-        }
-    } catch (e) {
-        wind_samples = [];
-    }
-    render_wind_samples_table();
-}
-
-function sample_wind(tack_code = 0, commit_true_wind = false) {
-    const spd_val = parseFloat(slider_aws_el.value);
-    const slider_tws_kn = !isNaN(spd_val) ? spd_val : null;
-    const sensor_twa_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-        ? normalize_deg_0_359(live_aliade_deg)
-        : null;
-
-    if (commit_true_wind) {
-        if (slider_tws_kn !== null) {
-            ui_state.tws = Math.round(slider_tws_kn * 100);
-        }
-        if (sensor_twa_deg !== null) {
-            ui_state.twa = sensor_twa_deg * 100;
-        }
-    }
-
-    if (tack_code === 1 || tack_code === 2) {
-        ui_state.tack_flags = (ui_state.tack_flags & ~TACK_MASK) | (tack_code & TACK_MASK);
-    }
-
-    const effective_twa_deg = commit_true_wind
-        ? sensor_twa_deg
-        : (typeof ui_state.twa === 'number' && isFinite(ui_state.twa)
-            ? normalize_deg_0_359(ui_state.twa / 100)
-            : sensor_twa_deg);
-
-    const effective_tws_kn = commit_true_wind
-        ? slider_tws_kn
-        : (typeof ui_state.tws === 'number' && isFinite(ui_state.tws)
-            ? Number((ui_state.tws / 100).toFixed(1))
-            : slider_tws_kn);
-
-    const sample_entry = {
-        ts: Date.now(),
-        time_str: format_sample_clock(),
-        twa_deg: effective_twa_deg,
-        tws_kn: effective_tws_kn,
-        tack: tack_code
-    };
-    wind_samples = [sample_entry, ...wind_samples].slice(0, MAX_WIND_SAMPLES);
-    try {
-        localStorage.setItem(WIND_SAMPLES_STORAGE_KEY, JSON.stringify(wind_samples));
-    } catch (e) {}
-    render_wind_samples_table();
-
-    if (commit_true_wind) {
-        CliSendUI(ui_state, true);
-    } else {
-        render_dashboard();
     }
 }
 
