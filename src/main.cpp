@@ -4,7 +4,8 @@
 
 #include "sd/e32driver_sd.h"
 #include "flash/e32driver_flash.h"
-#include "gps/e32driver_gps_bz181.h"
+//#include "gps/e32driver_gps_bz181.h"
+#include "gps/e32driver_gps_neo6m.h"
 #include "display/e32driver_display_ssd1306.h"
 #include "imu/e32driver_imu_lsm303.h"
 #if defined(USE_COMMS_BLE)
@@ -20,8 +21,11 @@ DriverSd sd(5, SPI, 2000UL); // intervalo de 2s para comprobar si la SD está pr
 DriverFlash flash;
 DriverImuLsm303 imuLsm303(Wire);
 DriverImu& imu = imuLsm303;
-DriverGpsBz181 gpsBz181(Serial2, 0UL, 5U); // 5 muestras para filtrar la posición
-DriverGps& gps = gpsBz181;
+//DriverGpsBz181 gpsBz181(Serial2, 100UL, 5U); // 100ms, 5 muestras para filtrar la posición
+//DriverGps& gps = gpsBz181;
+DriverGpsNeo6m gpsNeo6m(Serial2, 1000UL, 2U); // 1segundo, 2 muestras para filtrar la posición
+DriverGps& gps = gpsNeo6m;
+
 DriverDisplaySsd1306 oled(0x3C, 250UL); // intervalo de refresco de 250ms
 
 #if defined(USE_COMMS_BLE)
@@ -145,10 +149,10 @@ void logDriversStatus() {
     //gps.getLat(latStr, sizeof(latStr));
     //gps.getLon(lonStr, sizeof(lonStr));
 
-    std::snprintf(buf, sizeof(buf), "%s %s %s", sd.getType(), sd.getStatus(), sd.getStatus(1)); oled.setLine(0, buf);
-    std::snprintf(buf, sizeof(buf), "%s %s %s", comms.getType(), comms.getStatus(), comms.getStatus(1)); oled.setLine(1, buf);
-    std::snprintf(buf, sizeof(buf), "%s %s %s", gpsBz181.getType(), gpsBz181.getStatus(), gpsBz181.getStatus(1)); oled.setLine(2, buf);
-    std::snprintf(buf, sizeof(buf), "%s %s %s", imuLsm303.getType(), imuLsm303.getStatus(), imuLsm303.getStatus(1)); oled.setLine(3, buf);
+    std::snprintf(buf, sizeof(buf), "%s %s %s", sd.getType(), sd.decodeError(), sd.getStatus()); oled.setLine(0, buf);
+    std::snprintf(buf, sizeof(buf), "%s %s %s", comms.getType(), comms.decodeError(), comms.getStatus()); oled.setLine(1, buf);
+    std::snprintf(buf, sizeof(buf), "%s %s %s", gps.getType(), gps.decodeError(), gps.getStatus()); oled.setLine(2, buf);
+    std::snprintf(buf, sizeof(buf), "%s %s %s", imuLsm303.getType(), imuLsm303.decodeError(), imuLsm303.getStatus()); oled.setLine(3, buf);
     
 }
 }
@@ -245,11 +249,13 @@ void setup() {
 #endif
     }
 
-    gpsBz181.setup(16, 17, DriverGpsBz181::DEFAULT_BAUD_RATE);
-    if (gpsBz181.begin()) {
-        gpsBz181.configure(false);
-    }
-
+    //gpsBz181.setup(16, 17, DriverGpsBz181::DEFAULT_BAUD_RATE);
+    //if (gpsBz181.begin()) {
+        //gpsNeo6m.configure(false);
+    //}
+    gpsNeo6m.setup(16,17);
+    gpsNeo6m.begin();
+    
     oled.setLine(0, "Sistema Listo");
     oled.setLine(1, sd.decodeError());
     oled.flush();
