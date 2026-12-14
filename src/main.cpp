@@ -19,9 +19,9 @@
 DriverSd sd(5, SPI, 2000UL); // intervalo de 2s para comprobar si la SD está presente y montada
 DriverFlash flash;
 DriverImuLsm303 imuLsm303(Wire);
-DriverImu& imuManager = imuLsm303;
+DriverImu& imu = imuLsm303;
 DriverGpsBz181 gpsBz181(Serial2, 0UL, 5U); // 5 muestras para filtrar la posición
-DriverGps& gpsManager = gpsBz181;
+DriverGps& gps = gpsBz181;
 DriverDisplaySsd1306 oled(0x3C, 250UL); // intervalo de refresco de 250ms
 
 #if defined(USE_COMMS_BLE)
@@ -32,14 +32,8 @@ DriverDisplaySsd1306 oled(0x3C, 250UL); // intervalo de refresco de 250ms
   DriverComms& comms = wifiComms;
 #endif
 
-Driver* const kDrivers[] = {
-    &flash,
-    &sd,
-    &imuManager,
-    &gpsManager,
-    &comms,
-    &oled
-};
+Driver* const kDrivers[] = {&flash, &sd, &imu, &gps, &comms, &oled};
+
 constexpr size_t kDriverCount = sizeof(kDrivers) / sizeof(kDrivers[0]);
 
 static bool sendBinaryToClients(const uint8_t* data, size_t length) {
@@ -49,7 +43,7 @@ static bool sendBinaryToClients(const uint8_t* data, size_t length) {
     return comms.sendBinary(data, length);
 }
 
-NavManager navManager(&sendBinaryToClients, sd, &gpsManager, &imuManager);
+NavManager navManager(&sendBinaryToClients, sd, &gps, &imu);
 
 void EspRecvMsg(const uint8_t* data, size_t length) {
     if (data == nullptr || length < sizeof(uint32_t)) {
@@ -144,26 +138,25 @@ void logDriversStatus() {
     }
 
     firstTime = false;
+    char buf[48];
+    char latStr[20];
+    char lonStr[20];
+
+    //gps.getLat(latStr, sizeof(latStr));
+    //gps.getLon(lonStr, sizeof(lonStr));
+
+    std::snprintf(buf, sizeof(buf), "%s %s %s", sd.getType(), sd.getStatus(), sd.getStatus(1)); oled.setLine(0, buf);
+    std::snprintf(buf, sizeof(buf), "%s %s %s", comms.getType(), comms.getStatus(), comms.getStatus(1)); oled.setLine(1, buf);
+    std::snprintf(buf, sizeof(buf), "%s %s %s", gpsBz181.getType(), gpsBz181.getStatus(), gpsBz181.getStatus(1)); oled.setLine(2, buf);
+    std::snprintf(buf, sizeof(buf), "%s %s %s", imuLsm303.getType(), imuLsm303.getStatus(), imuLsm303.getStatus(1)); oled.setLine(3, buf);
+    
+}
 }
 
 
 
 void updateDisplayTelemetry() {
-    char buf[48];
-    char latStr[20];
-    char lonStr[20];
-
-    gpsManager.getLat(latStr, sizeof(latStr));
-    gpsManager.getLon(lonStr, sizeof(lonStr));
-
-    std::snprintf(buf, sizeof(buf), "%s %s %s", sd.getStatus(), latStr, lonStr);
-    oled.setLine(0, buf);
-
-    const float gpsHeading = static_cast<float>(gpsManager.cogCentis) / 100.0f;
-    const float gpsSpeed = static_cast<float>(gpsManager.sogCentis) / 100.0f;
-    std::snprintf(buf, sizeof(buf), "Rumbo:%.1f Vel:%.1f", gpsHeading, gpsSpeed);
-    oled.setLine(1, buf);
-}
+    
 
 } // namespace
 
@@ -197,8 +190,8 @@ void setup() {
 
     sd.begin();
 
-    if (imuManager.begin()) {
-        imuManager.calibrate();
+    if (imu.begin()) {
+        imu.calibrate();
     }
 
     if (configLoaded) {
