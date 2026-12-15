@@ -1,3 +1,66 @@
+/*
+ * app.js — Control de vistas, estado de telemetría/UI, BLE, brújula, waypoints y plóter canvas/Leaflet.
+ * Depende de navmath.js y format.js.
+ *
+ * Lista de funciones:
+ * - get_tx_id(msg_id): extrae el identificador de transacción (16 bits bajos) de msg_id.
+ * - set_tx_id(msg_id, tx_id): inserta tx_id en los 16 bits bajos de msg_id conservando el resto de flags.
+ * - is_ui_msg_id(msg_id): indica si msg_id corresponde a una trama de UI (MSG_ID_UI_FLAG).
+ * - clone_ui_state(src): crea una copia normalizada del objeto de estado de UI.
+ * - toggle_theme_menu(event): abre o cierra el menú desplegable de temas.
+ * - set_theme(mode): aplica el tema visual, marca el botón activo, guarda la preferencia y redibuja el mapa si está activo.
+ * - toggle_view(target_view): alterna entre la vista principal ('main') y una subvista ('map', 'wayp', 'wind', 'time').
+ * - render_view_state(): muestra u oculta widgets y paneles según active_view y redimensiona/pinta el mapa o waypoints.
+ * - get_waypoint_name(index): devuelve el nombre configurado para un índice de waypoint (0..5) o 'WP<idx>'.
+ * - get_waypoint_pair(index): devuelve { lat, lon } en escala deg7 desde ui_state para el waypoint indicado.
+ * - get_configured_waypoints(): devuelve la lista de waypoints (0..5) con coordenadas válidas y marca cuál es target.
+ * - ensure_map_center(): asegura un centro válido en deg7 para el mapa (posición del barco, waypoint objetivo o fallback).
+ * - get_meters_per_deg(lat_deg): calcula metros por grado de latitud y longitud para una latitud dada.
+ * - zoom_factor_to_leaflet_zoom(zoom_factor): convierte el factor de zoom del canvas a nivel de zoom de Leaflet.
+ * - leaflet_zoom_to_zoom_factor(leaflet_z): convierte un nivel de zoom de Leaflet al factor de zoom del canvas.
+ * - init_leaflet_background_map(): inicializa el mapa base de Leaflet y sincroniza cambios manuales hacia el canvas.
+ * - sync_leaflet_with_canvas_view(width_px, height_px): alinea centro, zoom y escalado de tiles de Leaflet con la vista del canvas.
+ * - choose_grid_step_deg(m_per_deg, px_per_nm, min_px_spacing): elige el paso en grados de la retícula según la escala en pantalla.
+ * - choose_ring_step_nm(px_per_nm, min_px_spacing): elige el paso en millas náuticas de los anillos concéntricos de distancia.
+ * - get_map_palette(): lee los colores del tema actual desde las variables CSS.
+ * - get_boat_heading_deg(): obtiene el rumbo/proa del barco en grados (0..359) desde heading, cog o brújula viva.
+ * - render_map_canvas(): dibuja fondo/retícula, anillos de distancia, indicador Norte, waypoints y barco en el canvas.
+ * - init_map_canvas_interactions(): registra eventos de arrastrar (pan), rueda, pellizco táctil y redimensionado sobre el mapa.
+ * - compute_bearing_and_distance_from(lat1_e7, lon1_e7, lat2_e7, lon2_e7): calcula marcación (0..359°) y distancia (m) entre dos puntos deg7.
+ * - compute_waypoint_bearing_and_distance(wp_lat_e7, wp_lon_e7): calcula marcación y distancia desde la posición actual del barco a un waypoint.
+ * - destination_from_bearing_dist(lat_e7, lon_e7, bearing_deg, dist_m): proyecta un punto destino desde un origen deg7, marcación y distancia en metros.
+ * - intersect_two_rays(lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_deg): calcula la intersección de dos semirrectas de marcación en plano local.
+ * - parse_telemetry_binary(buffer): decodifica la trama binaria de 64 bytes de MsgTelemetry hacia tel_state.
+ * - parse_ui_binary(buffer): decodifica la trama binaria de 84 bytes de MsgUI hacia ui_state.
+ * - encode_ui_binary(state_obj): codifica un estado de UI a un ArrayBuffer de 84 bytes little-endian para BLE.
+ * - CliRecvTel(buffer): procesa una trama de telemetría recibida y gestiona la sincronización de tx_id.
+ * - CliRecvUI(buffer): procesa una trama de UI recibida desde el dispositivo y actualiza el estado local si corresponde.
+ * - send_ble_binary(payload): envía un ArrayBuffer por la característica BLE de escritura.
+ * - CliSendUI(uiState, isNewUserChange): actualiza tx_id/timestamps, guarda estado pendiente si aplica, redibuja y envía por BLE.
+ * - write_e7_to_coord_inputs(lat_e7, lon_e7): escribe latitud y longitud (deg7) en los campos de grados y minutos del editor de waypoints.
+ * - load_waypoint_into_editor(index, init_brg1): carga un waypoint en el editor, reinicia BRG2 y opcionalmente inicializa BRG1.
+ * - select_waypoint_slot(index): selecciona un slot de waypoint (0..5) y lo carga en el editor.
+ * - copy_current_gps_to_wp(): copia la posición GPS actual de telemetría a los campos de entrada del waypoint.
+ * - toggle_lock_bearing(index): bloquea o desbloquea la marcación 1 o 2 usando la lectura actual de la brújula y el fix GPS.
+ * - compute_dynamic_brg2_distance(): calcula la distancia dinámica (m) asociada al segundo rayo de triangulación.
+ * - estimate_wp_from_brg1(): estima coordenadas de waypoint a partir de BRG1 y la distancia introducida en metros.
+ * - triangulate_wp(): calcula las coordenadas de waypoint por intersección de BRG1 y BRG2.
+ * - save_selected_waypoint(): lee los campos del editor, guarda el waypoint en ui_state, refresca UI y envía por BLE.
+ * - set_selected_waypoint_target(): marca el waypoint seleccionado como target_id activo, refresca UI y envía por BLE.
+ * - render_waypoints_panel(): actualiza botones de slot, BRG1/BRG2, coordenadas de fix, botones Lock/Unlock y distancia dinámica.
+ * - update_ble_ui(state_label): actualiza el texto de estado BLE y el botón de conectar/desconectar.
+ * - render_dashboard(): actualiza todos los widgets del dashboard y refresca el panel o mapa activo.
+ * - handle_ble_notification(event): maneja notificaciones entrantes de la característica BLE y las enruta a CliRecvTel/CliRecvUI.
+ * - handle_ble_disconnected(): limpia el estado de conexión BLE, actualiza el LED a rojo y redibuja el dashboard.
+ * - connect_ble(): solicita dispositivo Web Bluetooth, conecta GATT, activa notificaciones y marca estado conectado.
+ * - disconnect_ble(): detiene notificaciones, desconecta GATT si está activo y limpia el estado BLE.
+ * - toggle_ble_connection(): alterna entre conectar y desconectar Web Bluetooth.
+ * - handle_orientation(event, is_abs_listener): procesa eventos de orientación del dispositivo referenciados al norte magnético.
+ * - handle_std_orientation(event): callback para el evento estándar deviceorientation.
+ * - handle_abs_orientation(event): callback para el evento deviceorientationabsolute.
+ * - init_compass_sensor(): solicita permiso si es necesario (iOS) y registra los listeners de orientación.
+ */
+
 let active_view = 'main'; // 'main' | 'map' | 'wayp' | 'wind' | 'time'
 
 // UUIDs GATT alineados con BleManager
@@ -283,17 +346,6 @@ function render_view_state() {
     }
 }
 
-function normalize_deg_0_359(deg) {
-    return ((Math.round(deg) % 360) + 360) % 360;
-}
-
-function signed_deg_diff(a_deg, b_deg) {
-    let diff = Math.round(a_deg - b_deg);
-    while (diff > 180) diff -= 360;
-    while (diff < -180) diff += 360;
-    return diff;
-}
-
 function get_waypoint_name(index) {
     const idx = (typeof index === 'number' && isFinite(index)) ? Math.floor(index) : 0;
     return WAYPOINT_NAMES[idx] || `WP${idx}`;
@@ -308,19 +360,12 @@ function get_waypoint_pair(index) {
 }
 
 // --- PLÓTER EN CANVAS + MAPA DE FONDO LEAFLET ---
-const METERS_PER_NM = 1852;
-const BASE_PX_PER_NM = 90;
-
-function has_valid_e7_coords(lat_e7, lon_e7) {
-    return typeof lat_e7 === 'number' && typeof lon_e7 === 'number' &&
-        isFinite(lat_e7) && isFinite(lon_e7) && !(lat_e7 === 0 && lon_e7 === 0);
-}
 
 function get_configured_waypoints() {
     const list = [];
     for (let i = 0; i < 6; i++) {
         const pair = get_waypoint_pair(i);
-        if (has_valid_e7_coords(pair.lat, pair.lon)) {
+        if (valid_latlon(deg7_2_deg0(pair.lat), deg7_2_deg0(pair.lon))) {
             list.push({
                 index: i,
                 name: get_waypoint_name(i),
@@ -334,14 +379,14 @@ function get_configured_waypoints() {
 }
 
 function ensure_map_center() {
-    const has_boat = has_valid_e7_coords(tel_state.lat, tel_state.lon);
+    const has_boat = valid_latlon(deg7_2_deg0(tel_state.lat), deg7_2_deg0(tel_state.lon));
     if (has_boat && !map_view_state.user_panned) {
         map_view_state.center_lat_e7 = tel_state.lat;
         map_view_state.center_lon_e7 = tel_state.lon;
         return;
     }
 
-    if (!has_valid_e7_coords(map_view_state.center_lat_e7, map_view_state.center_lon_e7)) {
+    if (!valid_latlon(deg7_2_deg0(map_view_state.center_lat_e7), deg7_2_deg0(map_view_state.center_lon_e7))) {
         if (has_boat) {
             map_view_state.center_lat_e7 = tel_state.lat;
             map_view_state.center_lon_e7 = tel_state.lon;
@@ -353,15 +398,15 @@ function ensure_map_center() {
                 map_view_state.center_lon_e7 = target.lon_e7;
             } else {
                 // Fallback neutral en el mar de Alborán / Málaga
-                map_view_state.center_lat_e7 = 367227167;
-                map_view_state.center_lon_e7 = -43632000;
+                map_view_state.center_lat_e7 = deg0_2_deg7(36.7227167);
+                map_view_state.center_lon_e7 = deg0_2_deg7(-4.3632);
             }
         }
     }
 }
 
-function get_meters_per_deg(lat_deg) {
-    const lat_rad = (lat_deg * Math.PI) / 180;
+function get_meters_per_deg(lat_deg0) {
+    const lat_rad = deg0_2_rad(lat_deg0);
     const m_per_deg_lat = 111132.92 - 559.82 * Math.cos(2 * lat_rad) + 1.175 * Math.cos(4 * lat_rad);
     const m_per_deg_lon = 111412.84 * Math.cos(lat_rad) - 93.5 * Math.cos(3 * lat_rad);
     return {
@@ -389,8 +434,8 @@ function init_leaflet_background_map() {
     }
 
     ensure_map_center();
-    const start_lat = map_view_state.center_lat_e7 / 10000000;
-    const start_lon = map_view_state.center_lon_e7 / 10000000;
+    const start_lat = deg7_2_deg0(map_view_state.center_lat_e7);
+    const start_lon = deg7_2_deg0(map_view_state.center_lon_e7);
     const start_z = zoom_factor_to_leaflet_zoom(map_view_state.zoom);
 
     leaflet_map = L.map('leaflet-map', {
@@ -410,8 +455,8 @@ function init_leaflet_background_map() {
         if (!leaflet_map || leaflet_synced_from_canvas || active_view !== 'map') return;
         const c = leaflet_map.getCenter();
         const z = leaflet_map.getZoom();
-        const next_lat_e7 = Math.round(c.lat * 10000000);
-        const next_lon_e7 = Math.round(c.lng * 10000000);
+        const next_lat_e7 = deg0_2_deg7(c.lat);
+        const next_lon_e7 = deg0_2_deg7(c.lng);
         const next_zoom = leaflet_zoom_to_zoom_factor(z);
 
         const moved = Math.abs(next_lat_e7 - (map_view_state.center_lat_e7 || 0)) > 50 ||
@@ -431,14 +476,14 @@ function init_leaflet_background_map() {
 function sync_leaflet_with_canvas_view(width_px, height_px) {
     if (!leaflet_map || typeof window.L === 'undefined') return;
 
-    const c_lat = map_view_state.center_lat_e7 / 10000000;
-    const c_lon = map_view_state.center_lon_e7 / 10000000;
-    const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
+    const c_lat = deg7_2_deg0(map_view_state.center_lat_e7);
+    const c_lon = deg7_2_deg0(map_view_state.center_lon_e7);
+    const px_per_nm = NAVMATH_BASE_PX_PER_NM * map_view_state.zoom;
     const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
 
     // Elegir nivel de zoom entero de Leaflet cuya escala en m/px sea cercana a la escala del canvas
-    const canvas_m_per_px = METERS_PER_NM / Math.max(1, px_per_nm);
-    const meters_per_px_z0 = 156543.03392 * Math.cos((c_lat * Math.PI) / 180);
+    const canvas_m_per_px = NAVMATH_METERS_PER_NM / Math.max(1, px_per_nm);
+    const meters_per_px_z0 = 156543.03392 * Math.cos(deg0_2_rad(c_lat));
     let best_z = 15;
     let best_diff = Infinity;
     for (let z = 2; z <= 18; z++) {
@@ -487,44 +532,8 @@ function sync_leaflet_with_canvas_view(width_px, height_px) {
     void m_per_deg_lon;
 }
 
-function e7_to_canvas_xy(lat_e7, lon_e7, width_px, height_px) {
-    const c_lat = map_view_state.center_lat_e7 / 10000000;
-    const c_lon = map_view_state.center_lon_e7 / 10000000;
-    const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
-
-    const d_lat_deg = (lat_e7 / 10000000) - c_lat;
-    const d_lon_deg = (lon_e7 / 10000000) - c_lon;
-
-    const north_nm = (d_lat_deg * m_per_deg_lat) / METERS_PER_NM;
-    const east_nm  = (d_lon_deg * m_per_deg_lon) / METERS_PER_NM;
-
-    const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
-    return {
-        x: (width_px * 0.5) + (east_nm * px_per_nm),
-        y: (height_px * 0.5) - (north_nm * px_per_nm)
-    };
-}
-
-function canvas_xy_to_e7(x_px, y_px, width_px, height_px) {
-    const c_lat = map_view_state.center_lat_e7 / 10000000;
-    const c_lon = map_view_state.center_lon_e7 / 10000000;
-    const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
-
-    const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
-    const east_nm  = (x_px - width_px * 0.5) / px_per_nm;
-    const north_nm = (height_px * 0.5 - y_px) / px_per_nm;
-
-    const lat_deg = c_lat + (north_nm * METERS_PER_NM) / m_per_deg_lat;
-    const lon_deg = c_lon + (east_nm * METERS_PER_NM) / m_per_deg_lon;
-
-    return {
-        lat_e7: Math.round(lat_deg * 10000000),
-        lon_e7: Math.round(lon_deg * 10000000)
-    };
-}
-
 function choose_grid_step_deg(m_per_deg, px_per_nm, min_px_spacing = 68) {
-    const deg_per_nm = METERS_PER_NM / m_per_deg;
+    const deg_per_nm = NAVMATH_METERS_PER_NM / m_per_deg;
     const px_per_deg = deg_per_nm * px_per_nm;
     const candidates_min = [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60];
     for (const mins of candidates_min) {
@@ -561,13 +570,13 @@ function get_map_palette() {
 
 function get_boat_heading_deg() {
     if (typeof tel_state.heading === 'number' && isFinite(tel_state.heading)) {
-        return normalize_deg_0_359(tel_state.heading / 100);
+        return abs_deg0(deg2_2_deg0(tel_state.heading));
     }
     if (typeof tel_state.cog === 'number' && isFinite(tel_state.cog)) {
-        return normalize_deg_0_359(tel_state.cog / 100);
+        return abs_deg0(deg2_2_deg0(tel_state.cog));
     }
     if (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg)) {
-        return normalize_deg_0_359(live_aliade_deg);
+        return abs_deg0(live_aliade_deg);
     }
     return 0;
 }
@@ -597,9 +606,9 @@ function render_map_canvas() {
 
     const palette = get_map_palette();
     const has_leaflet = Boolean(leaflet_map && typeof window.L !== 'undefined');
-    const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
-    const c_lat = map_view_state.center_lat_e7 / 10000000;
-    const c_lon = map_view_state.center_lon_e7 / 10000000;
+    const px_per_nm = NAVMATH_BASE_PX_PER_NM * map_view_state.zoom;
+    const c_lat = deg7_2_deg0(map_view_state.center_lat_e7);
+    const c_lon = deg7_2_deg0(map_view_state.center_lon_e7);
     const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
 
     const ctx = map_ctx;
@@ -614,13 +623,13 @@ function render_map_canvas() {
     }
 
     // 2. Retícula geográfica (paralelos y meridianos)
-    const top_left = canvas_xy_to_e7(0, 0, width, height);
-    const bot_right = canvas_xy_to_e7(width, height, width, height);
+    const top_left = xy_2_latlon(0, 0, c_lat, c_lon, map_view_state.zoom, width, height);
+    const bot_right = xy_2_latlon(width, height, c_lat, c_lon, map_view_state.zoom, width, height);
 
-    const min_lat = Math.min(top_left.lat_e7, bot_right.lat_e7) / 10000000;
-    const max_lat = Math.max(top_left.lat_e7, bot_right.lat_e7) / 10000000;
-    const min_lon = Math.min(top_left.lon_e7, bot_right.lon_e7) / 10000000;
-    const max_lon = Math.max(top_left.lon_e7, bot_right.lon_e7) / 10000000;
+    const min_lat = Math.min(top_left.lat, bot_right.lat);
+    const max_lat = Math.max(top_left.lat, bot_right.lat);
+    const min_lon = Math.min(top_left.lon, bot_right.lon);
+    const max_lon = Math.max(top_left.lon, bot_right.lon);
 
     const lat_step = choose_grid_step_deg(m_per_deg_lat, px_per_nm, 72);
     const lon_step = choose_grid_step_deg(m_per_deg_lon, px_per_nm, 76);
@@ -635,7 +644,7 @@ function render_map_canvas() {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     for (let lat_d = first_lat; lat_d <= max_lat + lat_step; lat_d += lat_step) {
-        const pt = e7_to_canvas_xy(Math.round(lat_d * 10000000), map_view_state.center_lon_e7, width, height);
+        const pt = latlon_2_xy(lat_d, c_lon, c_lat, c_lon, map_view_state.zoom, width, height);
         if (pt.y >= 16 && pt.y <= height - 8) {
             ctx.beginPath();
             ctx.moveTo(0, pt.y);
@@ -649,7 +658,7 @@ function render_map_canvas() {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     for (let lon_d = first_lon; lon_d <= max_lon + lon_step; lon_d += lon_step) {
-        const pt = e7_to_canvas_xy(map_view_state.center_lat_e7, Math.round(lon_d * 10000000), width, height);
+        const pt = latlon_2_xy(c_lat, lon_d, c_lat, c_lon, map_view_state.zoom, width, height);
         if (pt.x >= 28 && pt.x <= width - 28) {
             ctx.beginPath();
             ctx.moveTo(pt.x, 0);
@@ -661,9 +670,11 @@ function render_map_canvas() {
     ctx.setLineDash([]);
 
     // 3. Anillos concéntricos de distancia centrados en el barco (o en el centro del mapa si no hay fix)
-    const has_boat = has_valid_e7_coords(tel_state.lat, tel_state.lon);
+    const boat_lat0 = deg7_2_deg0(tel_state.lat);
+    const boat_lon0 = deg7_2_deg0(tel_state.lon);
+    const has_boat = valid_latlon(boat_lat0, boat_lon0);
     const ring_origin = has_boat
-        ? e7_to_canvas_xy(tel_state.lat, tel_state.lon, width, height)
+        ? latlon_2_xy(boat_lat0, boat_lon0, c_lat, c_lon, map_view_state.zoom, width, height)
         : { x: width * 0.5, y: height * 0.5 };
 
     const ring_step_nm = choose_ring_step_nm(px_per_nm, 64);
@@ -702,7 +713,15 @@ function render_map_canvas() {
     // 5. Waypoints configurados
     const waypoints = get_configured_waypoints();
     waypoints.forEach((wp) => {
-        const pt = e7_to_canvas_xy(wp.lat_e7, wp.lon_e7, width, height);
+        const pt = latlon_2_xy(
+            deg7_2_deg0(wp.lat_e7),
+            deg7_2_deg0(wp.lon_e7),
+            c_lat,
+            c_lon,
+            map_view_state.zoom,
+            width,
+            height
+        );
         const radius = wp.is_target ? 8 : 6;
 
         if (wp.is_target) {
@@ -732,8 +751,8 @@ function render_map_canvas() {
 
     // 6. Barco (posición y proa/rumbo)
     if (has_boat) {
-        const boat_pt = e7_to_canvas_xy(tel_state.lat, tel_state.lon, width, height);
-        const heading_rad = (get_boat_heading_deg() * Math.PI) / 180;
+        const boat_pt = latlon_2_xy(boat_lat0, boat_lon0, c_lat, c_lon, map_view_state.zoom, width, height);
+        const heading_rad = deg0_2_rad(get_boat_heading_deg());
 
         ctx.save();
         ctx.translate(boat_pt.x, boat_pt.y);
@@ -785,19 +804,19 @@ function init_map_canvas_interactions() {
         map_view_state.last_x = e.clientX;
         map_view_state.last_y = e.clientY;
 
-        const c_lat = map_view_state.center_lat_e7 / 10000000;
-        const c_lon = map_view_state.center_lon_e7 / 10000000;
+        const c_lat = deg7_2_deg0(map_view_state.center_lat_e7);
+        const c_lon = deg7_2_deg0(map_view_state.center_lon_e7);
         const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
-        const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
+        const px_per_nm = NAVMATH_BASE_PX_PER_NM * map_view_state.zoom;
 
         const east_nm = -dx_px / px_per_nm;
         const north_nm = dy_px / px_per_nm;
 
-        const new_lat = c_lat + (north_nm * METERS_PER_NM) / m_per_deg_lat;
-        const new_lon = c_lon + (east_nm * METERS_PER_NM) / m_per_deg_lon;
+        const new_lat = c_lat + (north_nm * NAVMATH_METERS_PER_NM) / m_per_deg_lat;
+        const new_lon = c_lon + (east_nm * NAVMATH_METERS_PER_NM) / m_per_deg_lon;
 
-        map_view_state.center_lat_e7 = Math.round(new_lat * 10000000);
-        map_view_state.center_lon_e7 = Math.round(new_lon * 10000000);
+        map_view_state.center_lat_e7 = deg0_2_deg7(new_lat);
+        map_view_state.center_lon_e7 = deg0_2_deg7(new_lon);
         render_map_canvas();
     });
 
@@ -876,13 +895,10 @@ function compute_bearing_and_distance_from(lat1_e7, lon1_e7, lat2_e7, lon2_e7) {
         return { bearing_deg: null, dist_m: null };
     }
 
-    const to_rad = (deg) => (deg * Math.PI) / 180;
-    const to_deg = (rad) => (rad * 180) / Math.PI;
-
-    const lat1 = to_rad(lat1_e7 / 10000000);
-    const lon1 = to_rad(lon1_e7 / 10000000);
-    const lat2 = to_rad(lat2_e7 / 10000000);
-    const lon2 = to_rad(lon2_e7 / 10000000);
+    const lat1 = deg0_2_rad(deg7_2_deg0(lat1_e7));
+    const lon1 = deg0_2_rad(deg7_2_deg0(lon1_e7));
+    const lat2 = deg0_2_rad(deg7_2_deg0(lat2_e7));
+    const lon2 = deg0_2_rad(deg7_2_deg0(lon2_e7));
 
     const d_lat = lat2 - lat1;
     const d_lon = lon2 - lon1;
@@ -897,45 +913,13 @@ function compute_bearing_and_distance_from(lat1_e7, lon1_e7, lat2_e7, lon2_e7) {
     const y = Math.sin(d_lon) * Math.cos(lat2);
     const x = Math.cos(lat1) * Math.sin(lat2) -
               Math.sin(lat1) * Math.cos(lat2) * Math.cos(d_lon);
-    const bearing_deg = normalize_deg_0_359(to_deg(Math.atan2(y, x)));
+    const bearing_deg = abs_deg0(rad_2_deg0(Math.atan2(y, x)));
 
     return { bearing_deg, dist_m };
 }
 
 function compute_waypoint_bearing_and_distance(wp_lat_e7, wp_lon_e7) {
     return compute_bearing_and_distance_from(tel_state.lat, tel_state.lon, wp_lat_e7, wp_lon_e7);
-}
-
-// Convierte lat/lon en 1e7 grados a { deg, min } con signo en grados
-function e7_to_signed_deg_min(val_e7, min_decimals = 3) {
-    if (typeof val_e7 !== 'number' || !isFinite(val_e7)) {
-        return { deg: '', min: '' };
-    }
-    const deg_float = val_e7 / 10000000;
-    const sign = deg_float < 0 ? -1 : 1;
-    const abs_deg = Math.abs(deg_float);
-    const scale = Math.pow(10, min_decimals);
-    let whole_deg = Math.floor(abs_deg);
-    let min_scaled = Math.round((abs_deg - whole_deg) * 60 * scale);
-    if (min_scaled >= 60 * scale) {
-        min_scaled = 0;
-        whole_deg += 1;
-    }
-    const signed_deg = sign * whole_deg;
-    const min_str = (min_scaled / scale).toFixed(min_decimals).padStart(min_decimals + 3, '0');
-    return { deg: String(signed_deg), min: min_str };
-}
-
-// Convierte { deg, min } (con signo en grados) a 1e7 grados
-function signed_deg_min_to_e7(deg_raw, min_raw) {
-    const deg_num = parseFloat(deg_raw);
-    const min_num = parseFloat(min_raw);
-    if (isNaN(deg_num) && isNaN(min_num)) return null;
-    const d = isNaN(deg_num) ? 0 : Math.trunc(deg_num);
-    const m = isNaN(min_num) ? 0 : Math.abs(min_num);
-    const sign = (d < 0 || Object.is(Math.trunc(deg_num), -0)) ? -1 : 1;
-    const decimal_deg = sign * (Math.abs(d) + (m / 60));
-    return Math.round(decimal_deg * 10000000);
 }
 
 // Proyecta un punto desde (lat_e7, lon_e7) con marcación (deg) y distancia (metros)
@@ -947,13 +931,11 @@ function destination_from_bearing_dist(lat_e7, lon_e7, bearing_deg, dist_m) {
         return null;
     }
 
-    const to_rad = (deg) => (deg * Math.PI) / 180;
-    const to_deg = (rad) => (rad * 180) / Math.PI;
     const R = 6371000;
     const delta = dist_m / R;
-    const theta = to_rad(bearing_deg);
-    const phi1 = to_rad(lat_e7 / 10000000);
-    const lambda1 = to_rad(lon_e7 / 10000000);
+    const theta = deg0_2_rad(bearing_deg);
+    const phi1 = deg0_2_rad(deg7_2_deg0(lat_e7));
+    const lambda1 = deg0_2_rad(deg7_2_deg0(lon_e7));
 
     const sin_phi2 = Math.sin(phi1) * Math.cos(delta) + Math.cos(phi1) * Math.sin(delta) * Math.cos(theta);
     const phi2 = Math.asin(Math.max(-1, Math.min(1, sin_phi2)));
@@ -962,8 +944,8 @@ function destination_from_bearing_dist(lat_e7, lon_e7, bearing_deg, dist_m) {
     const lambda2 = lambda1 + Math.atan2(y, x);
 
     return {
-        lat_e7: Math.round(to_deg(phi2) * 10000000),
-        lon_e7: Math.round(to_deg(lambda2) * 10000000)
+        lat_e7: deg0_2_deg7(rad_2_deg0(phi2)),
+        lon_e7: deg0_2_deg7(rad_2_deg0(lambda2))
     };
 }
 
@@ -973,18 +955,22 @@ function intersect_two_rays(lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_d
         return null;
     }
 
-    const to_rad = (deg) => (deg * Math.PI) / 180;
-    const lat0_rad = to_rad(((lat1_e7 + lat2_e7) / 2) / 10000000);
+    const lat1_deg0 = deg7_2_deg0(lat1_e7);
+    const lon1_deg0 = deg7_2_deg0(lon1_e7);
+    const lat2_deg0 = deg7_2_deg0(lat2_e7);
+    const lon2_deg0 = deg7_2_deg0(lon2_e7);
+
+    const lat0_rad = deg0_2_rad((lat1_deg0 + lat2_deg0) / 2);
     const m_per_deg_lat = 111132.92 - 559.82 * Math.cos(2 * lat0_rad) + 1.175 * Math.cos(4 * lat0_rad);
     const m_per_deg_lon = 111412.84 * Math.cos(lat0_rad) - 93.5 * Math.cos(3 * lat0_rad);
 
-    const x1 = ((lon1_e7 - lon1_e7) / 10000000) * m_per_deg_lon;
-    const y1 = ((lat1_e7 - lat1_e7) / 10000000) * m_per_deg_lat;
-    const x2 = ((lon2_e7 - lon1_e7) / 10000000) * m_per_deg_lon;
-    const y2 = ((lat2_e7 - lat1_e7) / 10000000) * m_per_deg_lat;
+    const x1 = 0;
+    const y1 = 0;
+    const x2 = (lon2_deg0 - lon1_deg0) * m_per_deg_lon;
+    const y2 = (lat2_deg0 - lat1_deg0) * m_per_deg_lat;
 
-    const r1 = to_rad(brg1_deg);
-    const r2 = to_rad(brg2_deg);
+    const r1 = deg0_2_rad(brg1_deg);
+    const r2 = deg0_2_rad(brg2_deg);
 
     // Rumbo 0° = Norte (+Y), 90° = Este (+X)
     const dx1 = Math.sin(r1);
@@ -1009,8 +995,8 @@ function intersect_two_rays(lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_d
     const ix = x1 + t1 * dx1;
     const iy = y1 + t1 * dy1;
 
-    const inter_lat_e7 = Math.round((lat1_e7 / 10000000 + iy / m_per_deg_lat) * 10000000);
-    const inter_lon_e7 = Math.round((lon1_e7 / 10000000 + ix / m_per_deg_lon) * 10000000);
+    const inter_lat_e7 = deg0_2_deg7(lat1_deg0 + iy / m_per_deg_lat);
+    const inter_lon_e7 = deg0_2_deg7(lon1_deg0 + ix / m_per_deg_lon);
 
     return {
         lat_e7: inter_lat_e7,
@@ -1236,10 +1222,10 @@ function CliSendUI(uiState, isNewUserChange = true) {
 
 // --- PANEL DE WAYPOINTS: CARGA, ALIDADA, TRIANGULACIÓN, SAVE Y SET TARGET ---
 function write_e7_to_coord_inputs(lat_e7, lon_e7) {
-    const has_coords = typeof lat_e7 === 'number' && typeof lon_e7 === 'number' &&
-        isFinite(lat_e7) && isFinite(lon_e7) && !(lat_e7 === 0 && lon_e7 === 0);
+    const lat_deg0 = deg7_2_deg0(lat_e7);
+    const lon_deg0 = deg7_2_deg0(lon_e7);
 
-    if (!has_coords) {
+    if (!valid_latlon(lat_deg0, lon_deg0)) {
         if (wp_lat_deg_el) wp_lat_deg_el.value = '';
         if (wp_lat_min_el) wp_lat_min_el.value = '';
         if (wp_lon_deg_el) wp_lon_deg_el.value = '';
@@ -1247,8 +1233,8 @@ function write_e7_to_coord_inputs(lat_e7, lon_e7) {
         return;
     }
 
-    const lat_dm = e7_to_signed_deg_min(lat_e7, 3);
-    const lon_dm = e7_to_signed_deg_min(lon_e7, 3);
+    const lat_dm = latlon_2_degmin(lat_deg0, 3);
+    const lon_dm = latlon_2_degmin(lon_deg0, 3);
 
     if (wp_lat_deg_el) wp_lat_deg_el.value = lat_dm.deg;
     if (wp_lat_min_el) wp_lat_min_el.value = lat_dm.min;
@@ -1273,7 +1259,7 @@ function load_waypoint_into_editor(index, init_brg1 = true) {
         const { bearing_deg, dist_m } = compute_waypoint_bearing_and_distance(wp.lat, wp.lon);
         if (typeof bearing_deg === 'number' && isFinite(bearing_deg)) {
             brg_state[1].locked = true;
-            brg_state[1].deg = normalize_deg_0_359(bearing_deg);
+            brg_state[1].deg = abs_deg0(bearing_deg);
             brg_state[1].lat_e7 = tel_state.lat;
             brg_state[1].lon_e7 = tel_state.lon;
         } else {
@@ -1314,7 +1300,7 @@ function toggle_lock_bearing(index) {
         st.locked = false;
     } else {
         const current_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-            ? normalize_deg_0_359(live_aliade_deg)
+            ? abs_deg0(live_aliade_deg)
             : null;
         if (current_deg === null) return;
         st.locked = true;
@@ -1333,7 +1319,7 @@ function compute_dynamic_brg2_distance() {
     const brg2_deg = b2.locked
         ? b2.deg
         : ((typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-            ? normalize_deg_0_359(live_aliade_deg)
+            ? abs_deg0(live_aliade_deg)
             : null);
 
     const lat2_e7 = b2.locked ? b2.lat_e7 : tel_state.lat;
@@ -1367,7 +1353,7 @@ function estimate_wp_from_brg1() {
     const brg_deg = b1.locked
         ? b1.deg
         : ((typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-            ? normalize_deg_0_359(live_aliade_deg)
+            ? abs_deg0(live_aliade_deg)
             : null);
 
     const origin_lat = b1.locked ? b1.lat_e7 : tel_state.lat;
@@ -1393,7 +1379,7 @@ function triangulate_wp() {
     const brg2_deg = b2.locked
         ? b2.deg
         : ((typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-            ? normalize_deg_0_359(live_aliade_deg)
+            ? abs_deg0(live_aliade_deg)
             : null);
 
     const lat1_e7 = b1.locked ? b1.lat_e7 : null;
@@ -1411,19 +1397,19 @@ function triangulate_wp() {
 }
 
 function save_selected_waypoint() {
-    const lat_e7 = signed_deg_min_to_e7(
+    const lat_deg0 = degmin_2_latlon(
         wp_lat_deg_el ? wp_lat_deg_el.value : '',
         wp_lat_min_el ? wp_lat_min_el.value : ''
     );
-    const lon_e7 = signed_deg_min_to_e7(
+    const lon_deg0 = degmin_2_latlon(
         wp_lon_deg_el ? wp_lon_deg_el.value : '',
         wp_lon_min_el ? wp_lon_min_el.value : ''
     );
 
-    if (lat_e7 === null || lon_e7 === null) return;
+    if (lat_deg0 === null || lon_deg0 === null) return;
 
-    ui_state[`wp${selected_wp_index}_lat`] = lat_e7 | 0;
-    ui_state[`wp${selected_wp_index}_lon`] = lon_e7 | 0;
+    ui_state[`wp${selected_wp_index}_lat`] = deg0_2_deg7(lat_deg0) | 0;
+    ui_state[`wp${selected_wp_index}_lon`] = deg0_2_deg7(lon_deg0) | 0;
 
     render_waypoints_panel();
     render_dashboard();
@@ -1447,7 +1433,7 @@ function render_waypoints_panel() {
     }
 
     const live_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-        ? normalize_deg_0_359(live_aliade_deg)
+        ? abs_deg0(live_aliade_deg)
         : null;
 
     // BRG1
@@ -1539,7 +1525,7 @@ function render_dashboard() {
     // Fila 4: SOG / VMG & Alidada viva del móvil / Heading del barco
     line_sog_el.innerHTML         = format_line(tel_state.sog, 'SOG');
     line_vmg_el.innerHTML         = format_line(null, 'VMG');
-    line_aliade_live_el.innerHTML = format_line(live_aliade_deg !== null ? live_aliade_deg * 100 : null, 'ALIADE_LIVE');
+    line_aliade_live_el.innerHTML = format_line(live_aliade_deg !== null ? deg0_2_deg2(live_aliade_deg) : null, 'ALIADE_LIVE');
     line_heading_el.innerHTML     = format_line(tel_state.heading, 'HEADING');
 
     if (active_view === 'wayp') {
@@ -1669,11 +1655,11 @@ function handle_orientation(event, is_abs_listener = false) {
     }
 
     if (heading !== null) {
-        const norm = normalize_deg_0_359(heading);
+        const norm = abs_deg0(heading);
         if (live_aliade_deg !== norm) {
             live_aliade_deg = norm;
             if (line_aliade_live_el) {
-                line_aliade_live_el.innerHTML = format_line(live_aliade_deg * 100, 'ALIADE_LIVE');
+                line_aliade_live_el.innerHTML = format_line(deg0_2_deg2(live_aliade_deg), 'ALIADE_LIVE');
             }
             update_live_twa_readout();
             render_dashboard();

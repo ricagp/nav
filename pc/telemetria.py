@@ -1,8 +1,11 @@
-# Uso:
-# .venv\Scripts\activate.bat
-# cd pc
-#   python telemetria.py 20261206
-#   python telemetria.py telemetria/20261206
+"""
+Uso:
+ .venv\Scripts\activate.bat
+ cd pc
+ python telemetria.py 20261214
+ python telemetria.py telemetria/20261206
+
+"""
 
 import argparse
 import csv

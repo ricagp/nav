@@ -1,3 +1,18 @@
+/*
+ * wind.js — Control de viento (Beaufort/AWS/TWA), historial de muestras y persistencia local.
+ * Depende de navmath.js (abs_deg0, deg2_2_deg0, deg0_2_deg2, kn2_2_kn0, kn0_2_kn2).
+ *
+ * Lista de funciones:
+ * - get_current_sample_date_key(): obtiene la clave de fecha YYYY-MM-DD (en UTC si hay unix_time válido en telemetría/UI, o en hora local en caso contrario).
+ * - persist_wind_samples(date_key): guarda en localStorage las muestras de viento actuales asociadas a la fecha indicada (hasta MAX_WIND_SAMPLES).
+ * - update_slider_readout(): actualiza el texto del lector de velocidad aparente (AWS) con el valor actual del slider en nudos.
+ * - on_beaufort_change(): ajusta el rango mínimo/máximo y valor medio del slider de viento según la escala Beaufort seleccionada.
+ * - update_live_twa_readout(): actualiza en el DOM el indicador en vivo de TWA normalizado (000°–359°) o 'TWA ---°' si no hay dato válido.
+ * - render_wind_samples_table(): pinta en el tbody las filas de muestras de viento (hora, TWA, TWS y bordada/estado).
+ * - load_stored_wind_samples(): carga desde localStorage las muestras del día actual (reiniciando si cambia la fecha o el formato es antiguo) y renderiza la tabla.
+ * - sample_wind(tack_code, commit_true_wind): registra una muestra de viento, actualiza opcionalmente ui_state.tws/ui_state.twa y tack_flags, persiste, refresca la tabla y envía por CLI o redibuja el dashboard.
+ */
+
 const MAX_WIND_SAMPLES = 20;
 const WIND_SAMPLES_STORAGE_KEY = 'isha_wind_samples_v1';
 
@@ -77,13 +92,12 @@ function on_beaufort_change() {
 function update_live_twa_readout() {
     if (!live_twa_readout_el) return;
     if (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg)) {
-        const norm = normalize_deg_0_359(live_aliade_deg);
+        const norm = abs_deg0(live_aliade_deg);
         live_twa_readout_el.innerText = 'TWA ' + String(norm).padStart(3, '0') + '°';
     } else {
         live_twa_readout_el.innerText = 'TWA ---°';
     }
 }
-
 
 function render_wind_samples_table() {
     if (!wind_samples_tbody_el) return;
@@ -146,17 +160,17 @@ function sample_wind(tack_code = 0, commit_true_wind = false) {
     } catch (e) {}
 
     const spd_val = parseFloat(slider_aws_el.value);
-    const slider_tws_kn = !isNaN(spd_val) ? spd_val : null;
-    const sensor_twa_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-        ? normalize_deg_0_359(live_aliade_deg)
+    const slider_tws_kn0 = !isNaN(spd_val) ? spd_val : null;
+    const sensor_twa_deg0 = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
+        ? abs_deg0(live_aliade_deg)
         : null;
 
     if (commit_true_wind) {
-        if (slider_tws_kn !== null) {
-            ui_state.tws = Math.round(slider_tws_kn * 100);
+        if (slider_tws_kn0 !== null) {
+            ui_state.tws = kn0_2_kn2(slider_tws_kn0);
         }
-        if (sensor_twa_deg !== null) {
-            ui_state.twa = sensor_twa_deg * 100;
+        if (sensor_twa_deg0 !== null) {
+            ui_state.twa = deg0_2_deg2(sensor_twa_deg0);
         }
     }
 
@@ -165,16 +179,16 @@ function sample_wind(tack_code = 0, commit_true_wind = false) {
     }
 
     const effective_twa_deg = commit_true_wind
-        ? sensor_twa_deg
+        ? sensor_twa_deg0
         : (typeof ui_state.twa === 'number' && isFinite(ui_state.twa)
-            ? normalize_deg_0_359(ui_state.twa / 100)
-            : sensor_twa_deg);
+            ? abs_deg0(deg2_2_deg0(ui_state.twa))
+            : sensor_twa_deg0);
 
     const effective_tws_kn = commit_true_wind
-        ? slider_tws_kn
+        ? slider_tws_kn0
         : (typeof ui_state.tws === 'number' && isFinite(ui_state.tws)
-            ? Number((ui_state.tws / 100).toFixed(1))
-            : slider_tws_kn);
+            ? Number(kn2_2_kn0(ui_state.tws).toFixed(1))
+            : slider_tws_kn0);
 
     const sample_entry = {
         ts: Date.now(),
