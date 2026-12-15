@@ -15,7 +15,6 @@
  * - get_waypoint_pair(index): devuelve { lat, lon } en escala deg7 desde ui_state para el waypoint indicado.
  * - get_configured_waypoints(): devuelve la lista de waypoints (0..5) con coordenadas válidas y marca cuál es target.
  * - ensure_map_center(): asegura un centro válido en deg7 para el mapa (posición del barco, waypoint objetivo o fallback).
- * - get_meters_per_deg(lat_deg): calcula metros por grado de latitud y longitud para una latitud dada.
  * - zoom_factor_to_leaflet_zoom(zoom_factor): convierte el factor de zoom del canvas a nivel de zoom de Leaflet.
  * - leaflet_zoom_to_zoom_factor(leaflet_z): convierte un nivel de zoom de Leaflet al factor de zoom del canvas.
  * - init_leaflet_background_map(): inicializa el mapa base de Leaflet y sincroniza cambios manuales hacia el canvas.
@@ -26,10 +25,7 @@
  * - get_boat_heading_deg(): obtiene el rumbo/proa del barco en grados (0..359) desde heading, cog o brújula viva.
  * - render_map_canvas(): dibuja fondo/retícula, anillos de distancia, indicador Norte, waypoints y barco en el canvas.
  * - init_map_canvas_interactions(): registra eventos de arrastrar (pan), rueda, pellizco táctil y redimensionado sobre el mapa.
- * - compute_bearing_and_distance_from(lat1_e7, lon1_e7, lat2_e7, lon2_e7): calcula marcación (0..359°) y distancia (m) entre dos puntos deg7.
  * - compute_waypoint_bearing_and_distance(wp_lat_e7, wp_lon_e7): calcula marcación y distancia desde la posición actual del barco a un waypoint.
- * - destination_from_bearing_dist(lat_e7, lon_e7, bearing_deg, dist_m): proyecta un punto destino desde un origen deg7, marcación y distancia en metros.
- * - intersect_two_rays(lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_deg): calcula la intersección de dos semirrectas de marcación en plano local.
  * - parse_telemetry_binary(buffer): decodifica la trama binaria de 64 bytes de MsgTelemetry hacia tel_state.
  * - parse_ui_binary(buffer): decodifica la trama binaria de 84 bytes de MsgUI hacia ui_state.
  * - encode_ui_binary(state_obj): codifica un estado de UI a un ArrayBuffer de 84 bytes little-endian para BLE.
@@ -405,16 +401,6 @@ function ensure_map_center() {
     }
 }
 
-function get_meters_per_deg(lat_deg0) {
-    const lat_rad = deg0_2_rad(lat_deg0);
-    const m_per_deg_lat = 111132.92 - 559.82 * Math.cos(2 * lat_rad) + 1.175 * Math.cos(4 * lat_rad);
-    const m_per_deg_lon = 111412.84 * Math.cos(lat_rad) - 93.5 * Math.cos(3 * lat_rad);
-    return {
-        m_per_deg_lat,
-        m_per_deg_lon: Math.max(1, Math.abs(m_per_deg_lon))
-    };
-}
-
 function zoom_factor_to_leaflet_zoom(zoom_factor) {
     // zoom = 3.3 corresponde aproximadamente a nivel náutico/costero ~15
     const raw = 15 + Math.log2(Math.max(0.05, zoom_factor / 3.3));
@@ -479,7 +465,7 @@ function sync_leaflet_with_canvas_view(width_px, height_px) {
     const c_lat = deg7_2_deg0(map_view_state.center_lat_e7);
     const c_lon = deg7_2_deg0(map_view_state.center_lon_e7);
     const px_per_nm = NAVMATH_BASE_PX_PER_NM * map_view_state.zoom;
-    const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
+    const { m_per_deg_lat, m_per_deg_lon } = lat_2_m_per_deg(c_lat);
 
     // Elegir nivel de zoom entero de Leaflet cuya escala en m/px sea cercana a la escala del canvas
     const canvas_m_per_px = NAVMATH_METERS_PER_NM / Math.max(1, px_per_nm);
@@ -609,7 +595,7 @@ function render_map_canvas() {
     const px_per_nm = NAVMATH_BASE_PX_PER_NM * map_view_state.zoom;
     const c_lat = deg7_2_deg0(map_view_state.center_lat_e7);
     const c_lon = deg7_2_deg0(map_view_state.center_lon_e7);
-    const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
+    const { m_per_deg_lat, m_per_deg_lon } = lat_2_m_per_deg(c_lat);
 
     const ctx = map_ctx;
     ctx.save();
@@ -806,7 +792,7 @@ function init_map_canvas_interactions() {
 
         const c_lat = deg7_2_deg0(map_view_state.center_lat_e7);
         const c_lon = deg7_2_deg0(map_view_state.center_lon_e7);
-        const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
+        const { m_per_deg_lat, m_per_deg_lon } = lat_2_m_per_deg(c_lat);
         const px_per_nm = NAVMATH_BASE_PX_PER_NM * map_view_state.zoom;
 
         const east_nm = -dx_px / px_per_nm;
@@ -884,126 +870,13 @@ function init_map_canvas_interactions() {
     });
 }
 
-// Calcula marcación (0..359°) y distancia en metros desde un origen (o posición del barco) a un destino
-function compute_bearing_and_distance_from(lat1_e7, lon1_e7, lat2_e7, lon2_e7) {
-    if (typeof lat1_e7 !== 'number' || typeof lon1_e7 !== 'number' ||
-        !isFinite(lat1_e7) || !isFinite(lon1_e7)) {
-        return { bearing_deg: null, dist_m: null };
-    }
-    if (typeof lat2_e7 !== 'number' || typeof lon2_e7 !== 'number' ||
-        !isFinite(lat2_e7) || !isFinite(lon2_e7) || (lat2_e7 === 0 && lon2_e7 === 0)) {
-        return { bearing_deg: null, dist_m: null };
-    }
-
-    const lat1 = deg0_2_rad(deg7_2_deg0(lat1_e7));
-    const lon1 = deg0_2_rad(deg7_2_deg0(lon1_e7));
-    const lat2 = deg0_2_rad(deg7_2_deg0(lat2_e7));
-    const lon2 = deg0_2_rad(deg7_2_deg0(lon2_e7));
-
-    const d_lat = lat2 - lat1;
-    const d_lon = lon2 - lon1;
-
-    const earth_radius_m = 6371000;
-    const a = Math.sin(d_lat / 2) * Math.sin(d_lat / 2) +
-              Math.cos(lat1) * Math.cos(lat2) *
-              Math.sin(d_lon / 2) * Math.sin(d_lon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    const dist_m = earth_radius_m * c;
-
-    const y = Math.sin(d_lon) * Math.cos(lat2);
-    const x = Math.cos(lat1) * Math.sin(lat2) -
-              Math.sin(lat1) * Math.cos(lat2) * Math.cos(d_lon);
-    const bearing_deg = abs_deg0(rad_2_deg0(Math.atan2(y, x)));
-
-    return { bearing_deg, dist_m };
-}
-
 function compute_waypoint_bearing_and_distance(wp_lat_e7, wp_lon_e7) {
-    return compute_bearing_and_distance_from(tel_state.lat, tel_state.lon, wp_lat_e7, wp_lon_e7);
-}
-
-// Proyecta un punto desde (lat_e7, lon_e7) con marcación (deg) y distancia (metros)
-function destination_from_bearing_dist(lat_e7, lon_e7, bearing_deg, dist_m) {
-    if (typeof lat_e7 !== 'number' || typeof lon_e7 !== 'number' ||
-        !isFinite(lat_e7) || !isFinite(lon_e7) ||
-        typeof bearing_deg !== 'number' || !isFinite(bearing_deg) ||
-        typeof dist_m !== 'number' || !isFinite(dist_m)) {
-        return null;
-    }
-
-    const R = 6371000;
-    const delta = dist_m / R;
-    const theta = deg0_2_rad(bearing_deg);
-    const phi1 = deg0_2_rad(deg7_2_deg0(lat_e7));
-    const lambda1 = deg0_2_rad(deg7_2_deg0(lon_e7));
-
-    const sin_phi2 = Math.sin(phi1) * Math.cos(delta) + Math.cos(phi1) * Math.sin(delta) * Math.cos(theta);
-    const phi2 = Math.asin(Math.max(-1, Math.min(1, sin_phi2)));
-    const y = Math.sin(theta) * Math.sin(delta) * Math.cos(phi1);
-    const x = Math.cos(delta) - Math.sin(phi1) * Math.sin(sin_phi2);
-    const lambda2 = lambda1 + Math.atan2(y, x);
-
-    return {
-        lat_e7: deg0_2_deg7(rad_2_deg0(phi2)),
-        lon_e7: deg0_2_deg7(rad_2_deg0(lambda2))
-    };
-}
-
-// Calcula intersección de dos semirrectas (p1 + t1*d1) y (p2 + t2*d2) en plano local (metros)
-function intersect_two_rays(lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_deg) {
-    if ([lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_deg].some(v => typeof v !== 'number' || !isFinite(v))) {
-        return null;
-    }
-
-    const lat1_deg0 = deg7_2_deg0(lat1_e7);
-    const lon1_deg0 = deg7_2_deg0(lon1_e7);
-    const lat2_deg0 = deg7_2_deg0(lat2_e7);
-    const lon2_deg0 = deg7_2_deg0(lon2_e7);
-
-    const lat0_rad = deg0_2_rad((lat1_deg0 + lat2_deg0) / 2);
-    const m_per_deg_lat = 111132.92 - 559.82 * Math.cos(2 * lat0_rad) + 1.175 * Math.cos(4 * lat0_rad);
-    const m_per_deg_lon = 111412.84 * Math.cos(lat0_rad) - 93.5 * Math.cos(3 * lat0_rad);
-
-    const x1 = 0;
-    const y1 = 0;
-    const x2 = (lon2_deg0 - lon1_deg0) * m_per_deg_lon;
-    const y2 = (lat2_deg0 - lat1_deg0) * m_per_deg_lat;
-
-    const r1 = deg0_2_rad(brg1_deg);
-    const r2 = deg0_2_rad(brg2_deg);
-
-    // Rumbo 0° = Norte (+Y), 90° = Este (+X)
-    const dx1 = Math.sin(r1);
-    const dy1 = Math.cos(r1);
-    const dx2 = Math.sin(r2);
-    const dy2 = Math.cos(r2);
-
-    const det = dx1 * dy2 - dy1 * dx2;
-    if (Math.abs(det) < 1e-6) {
-        return null; // Líneas casi paralelas
-    }
-
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const t1 = (dx * dy2 - dy * dx2) / det;
-    const t2 = (dx * dy1 - dy * dx1) / det;
-
-    if (t1 < 0 || t2 < 0) {
-        return null; // Corte detrás de alguna marcación
-    }
-
-    const ix = x1 + t1 * dx1;
-    const iy = y1 + t1 * dy1;
-
-    const inter_lat_e7 = deg0_2_deg7(lat1_deg0 + iy / m_per_deg_lat);
-    const inter_lon_e7 = deg0_2_deg7(lon1_deg0 + ix / m_per_deg_lon);
-
-    return {
-        lat_e7: inter_lat_e7,
-        lon_e7: inter_lon_e7,
-        dist1_m: t1,
-        dist2_m: t2
-    };
+    return latlon_2_brg_dist(
+        deg7_2_deg0(tel_state.lat),
+        deg7_2_deg0(tel_state.lon),
+        deg7_2_deg0(wp_lat_e7),
+        deg7_2_deg0(wp_lon_e7)
+    );
 }
 
 // Decodifica struct MsgTelemetry (64 bytes, little-endian)
@@ -1334,9 +1207,9 @@ function compute_dynamic_brg2_distance() {
         return null;
     }
 
-    const hit = intersect_two_rays(
-        b1.lat_e7, b1.lon_e7, b1.deg,
-        lat2_e7, lon2_e7, brg2_deg
+    const hit = rays_2_latlon(
+        deg7_2_deg0(b1.lat_e7), deg7_2_deg0(b1.lon_e7), b1.deg,
+        deg7_2_deg0(lat2_e7), deg7_2_deg0(lon2_e7), brg2_deg
     );
 
     if (!hit || typeof hit.dist2_m !== 'number' || !isFinite(hit.dist2_m) || hit.dist2_m < 0) {
@@ -1365,10 +1238,15 @@ function estimate_wp_from_brg1() {
         return;
     }
 
-    const dest = destination_from_bearing_dist(origin_lat, origin_lon, brg_deg, dist_m);
+    const dest = ray_dist_2_latlon(
+        deg7_2_deg0(origin_lat),
+        deg7_2_deg0(origin_lon),
+        brg_deg,
+        dist_m
+    );
     if (!dest) return;
 
-    write_e7_to_coord_inputs(dest.lat_e7, dest.lon_e7);
+    write_e7_to_coord_inputs(deg0_2_deg7(dest.lat), deg0_2_deg7(dest.lon));
 }
 
 function triangulate_wp() {
@@ -1387,13 +1265,13 @@ function triangulate_wp() {
     const lat2_e7 = b2.locked ? b2.lat_e7 : tel_state.lat;
     const lon2_e7 = b2.locked ? b2.lon_e7 : tel_state.lon;
 
-    const hit = intersect_two_rays(
-        lat1_e7, lon1_e7, brg1_deg,
-        lat2_e7, lon2_e7, brg2_deg
+    const hit = rays_2_latlon(
+        deg7_2_deg0(lat1_e7), deg7_2_deg0(lon1_e7), brg1_deg,
+        deg7_2_deg0(lat2_e7), deg7_2_deg0(lon2_e7), brg2_deg
     );
     if (!hit) return;
 
-    write_e7_to_coord_inputs(hit.lat_e7, hit.lon_e7);
+    write_e7_to_coord_inputs(deg0_2_deg7(hit.lat), deg0_2_deg7(hit.lon));
 }
 
 function save_selected_waypoint() {
