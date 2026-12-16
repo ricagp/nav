@@ -310,17 +310,6 @@ function render_view_state() {
     }
 }
 
-function normalize_deg_0_359(deg) {
-    return ((Math.round(deg) % 360) + 360) % 360;
-}
-
-function signed_deg_diff(a_deg, b_deg) {
-    let diff = Math.round(a_deg - b_deg);
-    while (diff > 180) diff -= 360;
-    while (diff < -180) diff += 360;
-    return diff;
-}
-
 function get_waypoint_name(index) {
     const idx = (typeof index === 'number' && isFinite(index)) ? Math.floor(index) : 0;
     return WAYPOINT_NAMES[idx] || `WP${idx}`;
@@ -335,19 +324,15 @@ function get_waypoint_pair(index) {
 }
 
 // --- PLÓTER EN CANVAS + MAPA DE FONDO LEAFLET ---
-const METERS_PER_NM = 1852;
-const BASE_PX_PER_NM = 90;
-
-function has_valid_e7_coords(lat_e7, lon_e7) {
-    return typeof lat_e7 === 'number' && typeof lon_e7 === 'number' &&
-        isFinite(lat_e7) && isFinite(lon_e7) && !(lat_e7 === 0 && lon_e7 === 0);
+function has_valid_e7(lat_e7, lon_e7) {
+    return valid_latlon(deg7_2_deg0(lat_e7), deg7_2_deg0(lon_e7));
 }
 
 function get_configured_waypoints() {
     const list = [];
     for (let i = 0; i < 6; i++) {
         const pair = get_waypoint_pair(i);
-        if (has_valid_e7_coords(pair.lat, pair.lon)) {
+        if (has_valid_e7(pair.lat, pair.lon)) {
             list.push({
                 index: i,
                 name: get_waypoint_name(i),
@@ -361,14 +346,14 @@ function get_configured_waypoints() {
 }
 
 function ensure_map_center() {
-    const has_boat = has_valid_e7_coords(tel_state.lat, tel_state.lon);
+    const has_boat = has_valid_e7(tel_state.lat, tel_state.lon);
     if (has_boat && !map_view_state.user_panned) {
         map_view_state.center_lat_e7 = tel_state.lat;
         map_view_state.center_lon_e7 = tel_state.lon;
         return;
     }
 
-    if (!has_valid_e7_coords(map_view_state.center_lat_e7, map_view_state.center_lon_e7)) {
+    if (!has_valid_e7(map_view_state.center_lat_e7, map_view_state.center_lon_e7)) {
         if (has_boat) {
             map_view_state.center_lat_e7 = tel_state.lat;
             map_view_state.center_lon_e7 = tel_state.lon;
@@ -385,16 +370,6 @@ function ensure_map_center() {
             }
         }
     }
-}
-
-function get_meters_per_deg(lat_deg) {
-    const lat_rad = (lat_deg * Math.PI) / 180;
-    const m_per_deg_lat = 111132.92 - 559.82 * Math.cos(2 * lat_rad) + 1.175 * Math.cos(4 * lat_rad);
-    const m_per_deg_lon = 111412.84 * Math.cos(lat_rad) - 93.5 * Math.cos(3 * lat_rad);
-    return {
-        m_per_deg_lat,
-        m_per_deg_lon: Math.max(1, Math.abs(m_per_deg_lon))
-    };
 }
 
 function zoom_factor_to_leaflet_zoom(zoom_factor) {
@@ -416,8 +391,8 @@ function init_leaflet_background_map() {
     }
 
     ensure_map_center();
-    const start_lat = map_view_state.center_lat_e7 / 10000000;
-    const start_lon = map_view_state.center_lon_e7 / 10000000;
+    const start_lat = deg7_2_deg0(map_view_state.center_lat_e7);
+    const start_lon = deg7_2_deg0(map_view_state.center_lon_e7);
     const start_z = zoom_factor_to_leaflet_zoom(map_view_state.zoom);
 
     leaflet_map = L.map('leaflet-map', {
@@ -437,8 +412,8 @@ function init_leaflet_background_map() {
         if (!leaflet_map || leaflet_synced_from_canvas || active_view !== 'map') return;
         const c = leaflet_map.getCenter();
         const z = leaflet_map.getZoom();
-        const next_lat_e7 = Math.round(c.lat * 10000000);
-        const next_lon_e7 = Math.round(c.lng * 10000000);
+        const next_lat_e7 = deg0_2_deg7(c.lat);
+        const next_lon_e7 = deg0_2_deg7(c.lng);
         const next_zoom = leaflet_zoom_to_zoom_factor(z);
 
         const moved = Math.abs(next_lat_e7 - (map_view_state.center_lat_e7 || 0)) > 50 ||
@@ -458,14 +433,13 @@ function init_leaflet_background_map() {
 function sync_leaflet_with_canvas_view(width_px, height_px) {
     if (!leaflet_map || typeof window.L === 'undefined') return;
 
-    const c_lat = map_view_state.center_lat_e7 / 10000000;
-    const c_lon = map_view_state.center_lon_e7 / 10000000;
-    const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
-    const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
+    const c_lat = deg7_2_deg0(map_view_state.center_lat_e7);
+    const c_lon = deg7_2_deg0(map_view_state.center_lon_e7);
+    const px_per_nm = NAVMATH_BASE_PX_PER_NM * map_view_state.zoom;
 
     // Elegir nivel de zoom entero de Leaflet cuya escala en m/px sea cercana a la escala del canvas
-    const canvas_m_per_px = METERS_PER_NM / Math.max(1, px_per_nm);
-    const meters_per_px_z0 = 156543.03392 * Math.cos((c_lat * Math.PI) / 180);
+    const canvas_m_per_px = NAVMATH_METERS_PER_NM / Math.max(1, px_per_nm);
+    const meters_per_px_z0 = 156543.03392 * Math.cos(deg0_2_rad(c_lat));
     let best_z = 15;
     let best_diff = Infinity;
     for (let z = 2; z <= 18; z++) {
@@ -509,44 +483,33 @@ function sync_leaflet_with_canvas_view(width_px, height_px) {
             tile_pane.style.transform = '';
         }
     }
-
-    void m_per_deg_lat;
-    void m_per_deg_lon;
 }
 
 function e7_to_canvas_xy(lat_e7, lon_e7, width_px, height_px) {
-    const c_lat = map_view_state.center_lat_e7 / 10000000;
-    const c_lon = map_view_state.center_lon_e7 / 10000000;
-    const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
-
-    const d_lat_deg = (lat_e7 / 10000000) - c_lat;
-    const d_lon_deg = (lon_e7 / 10000000) - c_lon;
-
-    const north_nm = (d_lat_deg * m_per_deg_lat) / METERS_PER_NM;
-    const east_nm  = (d_lon_deg * m_per_deg_lon) / METERS_PER_NM;
-
-    const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
-    return {
-        x: (width_px * 0.5) + (east_nm * px_per_nm),
-        y: (height_px * 0.5) - (north_nm * px_per_nm)
-    };
+    return latlon_2_xy(
+        deg7_2_deg0(lat_e7),
+        deg7_2_deg0(lon_e7),
+        deg7_2_deg0(map_view_state.center_lat_e7),
+        deg7_2_deg0(map_view_state.center_lon_e7),
+        map_view_state.zoom,
+        width_px,
+        height_px
+    );
 }
 
 function canvas_xy_to_e7(x_px, y_px, width_px, height_px) {
-    const c_lat = map_view_state.center_lat_e7 / 10000000;
-    const c_lon = map_view_state.center_lon_e7 / 10000000;
-    const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
-
-    const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
-    const east_nm  = (x_px - width_px * 0.5) / px_per_nm;
-    const north_nm = (height_px * 0.5 - y_px) / px_per_nm;
-
-    const lat_deg = c_lat + (north_nm * METERS_PER_NM) / m_per_deg_lat;
-    const lon_deg = c_lon + (east_nm * METERS_PER_NM) / m_per_deg_lon;
-
+    const pt = xy_2_latlon(
+        x_px,
+        y_px,
+        deg7_2_deg0(map_view_state.center_lat_e7),
+        deg7_2_deg0(map_view_state.center_lon_e7),
+        map_view_state.zoom,
+        width_px,
+        height_px
+    );
     return {
-        lat_e7: Math.round(lat_deg * 10000000),
-        lon_e7: Math.round(lon_deg * 10000000)
+        lat_e7: deg0_2_deg7(pt.lat),
+        lon_e7: deg0_2_deg7(pt.lon)
     };
 }
 
@@ -565,7 +528,7 @@ function format_deg_min_axis(deg_val, is_lat) {
 }
 
 function choose_grid_step_deg(m_per_deg, px_per_nm, min_px_spacing = 68) {
-    const deg_per_nm = METERS_PER_NM / m_per_deg;
+    const deg_per_nm = NAVMATH_METERS_PER_NM / m_per_deg;
     const px_per_deg = deg_per_nm * px_per_nm;
     const candidates_min = [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60];
     for (const mins of candidates_min) {
@@ -602,13 +565,13 @@ function get_map_palette() {
 
 function get_boat_heading_deg() {
     if (typeof tel_state.heading === 'number' && isFinite(tel_state.heading)) {
-        return normalize_deg_0_359(tel_state.heading / 100);
+        return abs_deg0(deg2_2_deg0(tel_state.heading));
     }
     if (typeof tel_state.cog === 'number' && isFinite(tel_state.cog)) {
-        return normalize_deg_0_359(tel_state.cog / 100);
+        return abs_deg0(deg2_2_deg0(tel_state.cog));
     }
     if (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg)) {
-        return normalize_deg_0_359(live_aliade_deg);
+        return abs_deg0(live_aliade_deg);
     }
     return 0;
 }
@@ -638,10 +601,9 @@ function render_map_canvas() {
 
     const palette = get_map_palette();
     const has_leaflet = Boolean(leaflet_map && typeof window.L !== 'undefined');
-    const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
-    const c_lat = map_view_state.center_lat_e7 / 10000000;
-    const c_lon = map_view_state.center_lon_e7 / 10000000;
-    const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
+    const px_per_nm = NAVMATH_BASE_PX_PER_NM * map_view_state.zoom;
+    const c_lat = deg7_2_deg0(map_view_state.center_lat_e7);
+    const scales = lat_2_m_per_deg(c_lat);
 
     const ctx = map_ctx;
     ctx.save();
@@ -658,13 +620,13 @@ function render_map_canvas() {
     const top_left = canvas_xy_to_e7(0, 0, width, height);
     const bot_right = canvas_xy_to_e7(width, height, width, height);
 
-    const min_lat = Math.min(top_left.lat_e7, bot_right.lat_e7) / 10000000;
-    const max_lat = Math.max(top_left.lat_e7, bot_right.lat_e7) / 10000000;
-    const min_lon = Math.min(top_left.lon_e7, bot_right.lon_e7) / 10000000;
-    const max_lon = Math.max(top_left.lon_e7, bot_right.lon_e7) / 10000000;
+    const min_lat = deg7_2_deg0(Math.min(top_left.lat_e7, bot_right.lat_e7));
+    const max_lat = deg7_2_deg0(Math.max(top_left.lat_e7, bot_right.lat_e7));
+    const min_lon = deg7_2_deg0(Math.min(top_left.lon_e7, bot_right.lon_e7));
+    const max_lon = deg7_2_deg0(Math.max(top_left.lon_e7, bot_right.lon_e7));
 
-    const lat_step = choose_grid_step_deg(m_per_deg_lat, px_per_nm, 72);
-    const lon_step = choose_grid_step_deg(m_per_deg_lon, px_per_nm, 76);
+    const lat_step = choose_grid_step_deg(scales.m_per_deg_lat, px_per_nm, 72);
+    const lon_step = choose_grid_step_deg(scales.m_per_deg_lon, px_per_nm, 76);
 
     ctx.strokeStyle = palette.grid;
     ctx.lineWidth = 1;
@@ -676,7 +638,7 @@ function render_map_canvas() {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     for (let lat_d = first_lat; lat_d <= max_lat + lat_step; lat_d += lat_step) {
-        const pt = e7_to_canvas_xy(Math.round(lat_d * 10000000), map_view_state.center_lon_e7, width, height);
+        const pt = e7_to_canvas_xy(deg0_2_deg7(lat_d), map_view_state.center_lon_e7, width, height);
         if (pt.y >= 16 && pt.y <= height - 8) {
             ctx.beginPath();
             ctx.moveTo(0, pt.y);
@@ -690,7 +652,7 @@ function render_map_canvas() {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     for (let lon_d = first_lon; lon_d <= max_lon + lon_step; lon_d += lon_step) {
-        const pt = e7_to_canvas_xy(map_view_state.center_lat_e7, Math.round(lon_d * 10000000), width, height);
+        const pt = e7_to_canvas_xy(map_view_state.center_lat_e7, deg0_2_deg7(lon_d), width, height);
         if (pt.x >= 28 && pt.x <= width - 28) {
             ctx.beginPath();
             ctx.moveTo(pt.x, 0);
@@ -702,7 +664,7 @@ function render_map_canvas() {
     ctx.setLineDash([]);
 
     // 3. Anillos concéntricos de distancia centrados en el barco (o en el centro del mapa si no hay fix)
-    const has_boat = has_valid_e7_coords(tel_state.lat, tel_state.lon);
+    const has_boat = has_valid_e7(tel_state.lat, tel_state.lon);
     const ring_origin = has_boat
         ? e7_to_canvas_xy(tel_state.lat, tel_state.lon, width, height)
         : { x: width * 0.5, y: height * 0.5 };
@@ -774,7 +736,7 @@ function render_map_canvas() {
     // 6. Barco (posición y proa/rumbo)
     if (has_boat) {
         const boat_pt = e7_to_canvas_xy(tel_state.lat, tel_state.lon, width, height);
-        const heading_rad = (get_boat_heading_deg() * Math.PI) / 180;
+        const heading_rad = deg0_2_rad(get_boat_heading_deg());
 
         ctx.save();
         ctx.translate(boat_pt.x, boat_pt.y);
@@ -826,19 +788,19 @@ function init_map_canvas_interactions() {
         map_view_state.last_x = e.clientX;
         map_view_state.last_y = e.clientY;
 
-        const c_lat = map_view_state.center_lat_e7 / 10000000;
-        const c_lon = map_view_state.center_lon_e7 / 10000000;
-        const { m_per_deg_lat, m_per_deg_lon } = get_meters_per_deg(c_lat);
-        const px_per_nm = BASE_PX_PER_NM * map_view_state.zoom;
+        const c_lat = deg7_2_deg0(map_view_state.center_lat_e7);
+        const c_lon = deg7_2_deg0(map_view_state.center_lon_e7);
+        const scales = lat_2_m_per_deg(c_lat);
+        const px_per_nm = NAVMATH_BASE_PX_PER_NM * map_view_state.zoom;
 
         const east_nm = -dx_px / px_per_nm;
         const north_nm = dy_px / px_per_nm;
 
-        const new_lat = c_lat + (north_nm * METERS_PER_NM) / m_per_deg_lat;
-        const new_lon = c_lon + (east_nm * METERS_PER_NM) / m_per_deg_lon;
+        const new_lat = c_lat + (north_nm * NAVMATH_METERS_PER_NM) / scales.m_per_deg_lat;
+        const new_lon = c_lon + (east_nm * NAVMATH_METERS_PER_NM) / scales.m_per_deg_lon;
 
-        map_view_state.center_lat_e7 = Math.round(new_lat * 10000000);
-        map_view_state.center_lon_e7 = Math.round(new_lon * 10000000);
+        map_view_state.center_lat_e7 = deg0_2_deg7(new_lat);
+        map_view_state.center_lon_e7 = deg0_2_deg7(new_lon);
         render_map_canvas();
     });
 
@@ -906,77 +868,13 @@ function init_map_canvas_interactions() {
     });
 }
 
-// Calcula marcación (0..359°) y distancia en metros desde un origen (o posición del barco) a un destino
-function compute_bearing_and_distance_from(lat1_e7, lon1_e7, lat2_e7, lon2_e7) {
-    if (typeof lat1_e7 !== 'number' || typeof lon1_e7 !== 'number' ||
-        !isFinite(lat1_e7) || !isFinite(lon1_e7)) {
-        return { bearing_deg: null, dist_m: null };
-    }
-    if (typeof lat2_e7 !== 'number' || typeof lon2_e7 !== 'number' ||
-        !isFinite(lat2_e7) || !isFinite(lon2_e7) || (lat2_e7 === 0 && lon2_e7 === 0)) {
-        return { bearing_deg: null, dist_m: null };
-    }
-
-    const to_rad = (deg) => (deg * Math.PI) / 180;
-    const to_deg = (rad) => (rad * 180) / Math.PI;
-
-    const lat1 = to_rad(lat1_e7 / 10000000);
-    const lon1 = to_rad(lon1_e7 / 10000000);
-    const lat2 = to_rad(lat2_e7 / 10000000);
-    const lon2 = to_rad(lon2_e7 / 10000000);
-
-    const d_lat = lat2 - lat1;
-    const d_lon = lon2 - lon1;
-
-    const earth_radius_m = 6371000;
-    const a = Math.sin(d_lat / 2) * Math.sin(d_lat / 2) +
-              Math.cos(lat1) * Math.cos(lat2) *
-              Math.sin(d_lon / 2) * Math.sin(d_lon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    const dist_m = earth_radius_m * c;
-
-    const y = Math.sin(d_lon) * Math.cos(lat2);
-    const x = Math.cos(lat1) * Math.sin(lat2) -
-              Math.sin(lat1) * Math.cos(lat2) * Math.cos(d_lon);
-    const bearing_deg = normalize_deg_0_359(to_deg(Math.atan2(y, x)));
-
-    return { bearing_deg, dist_m };
-}
-
 function compute_waypoint_bearing_and_distance(wp_lat_e7, wp_lon_e7) {
-    return compute_bearing_and_distance_from(tel_state.lat, tel_state.lon, wp_lat_e7, wp_lon_e7);
-}
-
-// Convierte lat/lon en 1e7 grados a { deg, min } con signo en grados
-function e7_to_signed_deg_min(val_e7, min_decimals = 3) {
-    if (typeof val_e7 !== 'number' || !isFinite(val_e7)) {
-        return { deg: '', min: '' };
-    }
-    const deg_float = val_e7 / 10000000;
-    const sign = deg_float < 0 ? -1 : 1;
-    const abs_deg = Math.abs(deg_float);
-    const scale = Math.pow(10, min_decimals);
-    let whole_deg = Math.floor(abs_deg);
-    let min_scaled = Math.round((abs_deg - whole_deg) * 60 * scale);
-    if (min_scaled >= 60 * scale) {
-        min_scaled = 0;
-        whole_deg += 1;
-    }
-    const signed_deg = sign * whole_deg;
-    const min_str = (min_scaled / scale).toFixed(min_decimals).padStart(min_decimals + 3, '0');
-    return { deg: String(signed_deg), min: min_str };
-}
-
-// Convierte { deg, min } (con signo en grados) a 1e7 grados
-function signed_deg_min_to_e7(deg_raw, min_raw) {
-    const deg_num = parseFloat(deg_raw);
-    const min_num = parseFloat(min_raw);
-    if (isNaN(deg_num) && isNaN(min_num)) return null;
-    const d = isNaN(deg_num) ? 0 : Math.trunc(deg_num);
-    const m = isNaN(min_num) ? 0 : Math.abs(min_num);
-    const sign = (d < 0 || Object.is(Math.trunc(deg_num), -0)) ? -1 : 1;
-    const decimal_deg = sign * (Math.abs(d) + (m / 60));
-    return Math.round(decimal_deg * 10000000);
+    return latlon_2_brg_dist(
+        deg7_2_deg0(tel_state.lat),
+        deg7_2_deg0(tel_state.lon),
+        deg7_2_deg0(wp_lat_e7),
+        deg7_2_deg0(wp_lon_e7)
+    );
 }
 
 function format_fix_coords_text(lat_e7, lon_e7) {
@@ -987,88 +885,6 @@ function format_fix_coords_text(lat_e7, lon_e7) {
     const lat_str = format_line(lat_e7, 'LAT').replace(/<[^>]+>/g, '');
     const lon_str = format_line(lon_e7, 'LON').replace(/<[^>]+>/g, '');
     return `(${lat_str} · ${lon_str})`;
-}
-
-// Proyecta un punto desde (lat_e7, lon_e7) con marcación (deg) y distancia (metros)
-function destination_from_bearing_dist(lat_e7, lon_e7, bearing_deg, dist_m) {
-    if (typeof lat_e7 !== 'number' || typeof lon_e7 !== 'number' ||
-        !isFinite(lat_e7) || !isFinite(lon_e7) ||
-        typeof bearing_deg !== 'number' || !isFinite(bearing_deg) ||
-        typeof dist_m !== 'number' || !isFinite(dist_m)) {
-        return null;
-    }
-
-    const to_rad = (deg) => (deg * Math.PI) / 180;
-    const to_deg = (rad) => (rad * 180) / Math.PI;
-    const R = 6371000;
-    const delta = dist_m / R;
-    const theta = to_rad(bearing_deg);
-    const phi1 = to_rad(lat_e7 / 10000000);
-    const lambda1 = to_rad(lon_e7 / 10000000);
-
-    const sin_phi2 = Math.sin(phi1) * Math.cos(delta) + Math.cos(phi1) * Math.sin(delta) * Math.cos(theta);
-    const phi2 = Math.asin(Math.max(-1, Math.min(1, sin_phi2)));
-    const y = Math.sin(theta) * Math.sin(delta) * Math.cos(phi1);
-    const x = Math.cos(delta) - Math.sin(phi1) * Math.sin(sin_phi2);
-    const lambda2 = lambda1 + Math.atan2(y, x);
-
-    return {
-        lat_e7: Math.round(to_deg(phi2) * 10000000),
-        lon_e7: Math.round(to_deg(lambda2) * 10000000)
-    };
-}
-
-// Calcula intersección de dos semirrectas (p1 + t1*d1) y (p2 + t2*d2) en plano local (metros)
-function intersect_two_rays(lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_deg) {
-    if ([lat1_e7, lon1_e7, brg1_deg, lat2_e7, lon2_e7, brg2_deg].some(v => typeof v !== 'number' || !isFinite(v))) {
-        return null;
-    }
-
-    const to_rad = (deg) => (deg * Math.PI) / 180;
-    const lat0_rad = to_rad(((lat1_e7 + lat2_e7) / 2) / 10000000);
-    const m_per_deg_lat = 111132.92 - 559.82 * Math.cos(2 * lat0_rad) + 1.175 * Math.cos(4 * lat0_rad);
-    const m_per_deg_lon = 111412.84 * Math.cos(lat0_rad) - 93.5 * Math.cos(3 * lat0_rad);
-
-    const x1 = ((lon1_e7 - lon1_e7) / 10000000) * m_per_deg_lon;
-    const y1 = ((lat1_e7 - lat1_e7) / 10000000) * m_per_deg_lat;
-    const x2 = ((lon2_e7 - lon1_e7) / 10000000) * m_per_deg_lon;
-    const y2 = ((lat2_e7 - lat1_e7) / 10000000) * m_per_deg_lat;
-
-    const r1 = to_rad(brg1_deg);
-    const r2 = to_rad(brg2_deg);
-
-    // Rumbo 0° = Norte (+Y), 90° = Este (+X)
-    const dx1 = Math.sin(r1);
-    const dy1 = Math.cos(r1);
-    const dx2 = Math.sin(r2);
-    const dy2 = Math.cos(r2);
-
-    const det = dx1 * dy2 - dy1 * dx2;
-    if (Math.abs(det) < 1e-6) {
-        return null; // Líneas casi paralelas
-    }
-
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const t1 = (dx * dy2 - dy * dx2) / det;
-    const t2 = (dx * dy1 - dy * dx1) / det;
-
-    if (t1 < 0 || t2 < 0) {
-        return null; // Corte detrás de alguna marcación
-    }
-
-    const ix = x1 + t1 * dx1;
-    const iy = y1 + t1 * dy1;
-
-    const inter_lat_e7 = Math.round((lat1_e7 / 10000000 + iy / m_per_deg_lat) * 10000000);
-    const inter_lon_e7 = Math.round((lon1_e7 / 10000000 + ix / m_per_deg_lon) * 10000000);
-
-    return {
-        lat_e7: inter_lat_e7,
-        lon_e7: inter_lon_e7,
-        dist1_m: t1,
-        dist2_m: t2
-    };
 }
 
 // Función unificada de formateo usando nombres de campos C
@@ -1098,11 +914,11 @@ function format_line(raw_value, field_name, extra = null) {
         if (!is_valid_num) {
             return make_line('TWA', '---', '°', 'fmt_deg', false);
         }
-        const twa_deg = normalize_deg_0_359(raw_value / 100);
+        const twa_deg = abs_deg0(deg2_2_deg0(raw_value));
         let html = make_line('TWA', String(twa_deg).padStart(3, '0'), '°', 'fmt_deg', false);
         if (typeof extra === 'number' && isFinite(extra)) {
-            const awa_deg = normalize_deg_0_359(extra / 100);
-            const diff = signed_deg_diff(awa_deg, twa_deg);
+            const awa_deg = abs_deg0(deg2_2_deg0(extra));
+            const diff = rel_deg0(awa_deg - twa_deg);
             const sign = diff > 0 ? '+' : '';
             html += `${sp}<span class="fmt_unit">(${sign}${diff}°)</span>`;
         }
@@ -1114,11 +930,11 @@ function format_line(raw_value, field_name, extra = null) {
         if (!is_valid_num) {
             return make_line('TWS', '--.-', 'kn');
         }
-        const tws_kn = raw_value / 100;
+        const tws_kn = kn2_2_kn0(raw_value);
         const tws_str = (Math.round(tws_kn * 10) / 10).toFixed(1);
         let html = make_line('TWS', tws_str, 'kn');
         if (typeof extra === 'number' && isFinite(extra)) {
-            const aws_kn = extra / 100;
+            const aws_kn = kn2_2_kn0(extra);
             const diff_kn = Number((aws_kn - tws_kn).toFixed(1));
             const sign = diff_kn > 0 ? '+' : '';
             html += `${sp}<span class="fmt_unit">(${sign}${diff_kn.toFixed(1)} kn)</span>`;
@@ -1165,7 +981,7 @@ function format_line(raw_value, field_name, extra = null) {
         case 'SOG':
         case 'VMG':
         case 'AWS': {
-            const knots = raw_value / 100;
+            const knots = kn2_2_kn0(raw_value);
             const rounded = (Math.round(knots * 10) / 10).toFixed(1);
             const neg = rounded.startsWith('-');
             const unsigned = neg ? rounded.slice(1) : rounded;
@@ -1178,32 +994,32 @@ function format_line(raw_value, field_name, extra = null) {
         case 'ALIADE_LIVE':
         case 'HEADING': {
             const label_map = { COG: 'COG', AWA: 'AWA', ALIADE_LIVE: 'CMP', HEADING: 'HDG' };
-            const normalized_deg = normalize_deg_0_359(raw_value / 100);
+            const normalized_deg = abs_deg0(deg2_2_deg0(raw_value));
             return make_line(label_map[key], String(normalized_deg).padStart(3, '0'), '°', 'fmt_deg', false);
         }
         case 'ALIADE': {
-            const normalized_deg = normalize_deg_0_359(raw_value / 100);
+            const normalized_deg = abs_deg0(deg2_2_deg0(raw_value));
             let base = make_line('BRG', String(normalized_deg).padStart(3, '0'), '°', 'fmt_deg', false);
             if (typeof extra === 'number' && isFinite(extra)) {
-                const cog_deg = Math.round(extra / 100);
-                const delta = signed_deg_diff(cog_deg, normalized_deg);
+                const cog_deg = Math.round(deg2_2_deg0(extra));
+                const delta = rel_deg0(cog_deg - normalized_deg);
                 const prefix = delta > 0 ? '+' : '';
                 base += `${sp}<span class="fmt_unit">(${prefix}${delta}°)</span>`;
             }
             return base;
         }
         case 'ROLL': {
-            const deg = Math.round(raw_value / 100);
+            const deg = Math.round(deg2_2_deg0(raw_value));
             return make_line('HEEL', String(deg), '°', 'fmt_deg', false);
         }
         case 'PITCH': {
-            const deg = Math.round(raw_value / 100);
+            const deg = Math.round(deg2_2_deg0(raw_value));
             return make_line('TRIM', String(deg), '°', 'fmt_deg', false);
         }
         case 'LAT':
         case 'LON': {
             const is_lat = key === 'LAT';
-            const deg = raw_value / 10000000;
+            const deg = deg7_2_deg0(raw_value);
             const hemi = is_lat ? (deg >= 0 ? 'N' : 'S') : (deg >= 0 ? 'E' : 'W');
             const abs_deg = Math.abs(deg);
             let whole_deg = Math.floor(abs_deg);
@@ -1248,7 +1064,7 @@ function format_target_lines(target_id = 0) {
     line_target_id_el.innerHTML = `<span class="fmt_lbl">T${idx}</span>${sp}<span class="fmt_val">${wp_name}</span>`;
 
     const brg_str = (typeof bearing_deg === 'number' && isFinite(bearing_deg))
-        ? `${String(normalize_deg_0_359(bearing_deg)).padStart(3, '0')}°`
+        ? `${String(abs_deg0(bearing_deg)).padStart(3, '0')}°`
         : '---°';
 
     let dist_str = '--- m';
@@ -1479,10 +1295,7 @@ function CliSendUI(uiState, isNewUserChange = true) {
 
 // --- PANEL DE WAYPOINTS: CARGA, ALIDADA, TRIANGULACIÓN, SAVE Y SET TARGET ---
 function write_e7_to_coord_inputs(lat_e7, lon_e7) {
-    const has_coords = typeof lat_e7 === 'number' && typeof lon_e7 === 'number' &&
-        isFinite(lat_e7) && isFinite(lon_e7) && !(lat_e7 === 0 && lon_e7 === 0);
-
-    if (!has_coords) {
+    if (!has_valid_e7(lat_e7, lon_e7)) {
         if (wp_lat_deg_el) wp_lat_deg_el.value = '';
         if (wp_lat_min_el) wp_lat_min_el.value = '';
         if (wp_lon_deg_el) wp_lon_deg_el.value = '';
@@ -1490,8 +1303,8 @@ function write_e7_to_coord_inputs(lat_e7, lon_e7) {
         return;
     }
 
-    const lat_dm = e7_to_signed_deg_min(lat_e7, 3);
-    const lon_dm = e7_to_signed_deg_min(lon_e7, 3);
+    const lat_dm = latlon_2_degmin(deg7_2_deg0(lat_e7), 3);
+    const lon_dm = latlon_2_degmin(deg7_2_deg0(lon_e7), 3);
 
     if (wp_lat_deg_el) wp_lat_deg_el.value = lat_dm.deg;
     if (wp_lat_min_el) wp_lat_min_el.value = lat_dm.min;
@@ -1516,7 +1329,7 @@ function load_waypoint_into_editor(index, init_brg1 = true) {
         const { bearing_deg, dist_m } = compute_waypoint_bearing_and_distance(wp.lat, wp.lon);
         if (typeof bearing_deg === 'number' && isFinite(bearing_deg)) {
             brg_state[1].locked = true;
-            brg_state[1].deg = normalize_deg_0_359(bearing_deg);
+            brg_state[1].deg = abs_deg0(bearing_deg);
             brg_state[1].lat_e7 = tel_state.lat;
             brg_state[1].lon_e7 = tel_state.lon;
         } else {
@@ -1542,8 +1355,7 @@ function select_waypoint_slot(index) {
 }
 
 function copy_current_gps_to_wp() {
-    if (typeof tel_state.lat !== 'number' || typeof tel_state.lon !== 'number' ||
-        !isFinite(tel_state.lat) || !isFinite(tel_state.lon)) {
+    if (!has_valid_e7(tel_state.lat, tel_state.lon)) {
         return;
     }
     write_e7_to_coord_inputs(tel_state.lat, tel_state.lon);
@@ -1557,7 +1369,7 @@ function toggle_lock_bearing(index) {
         st.locked = false;
     } else {
         const current_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-            ? normalize_deg_0_359(live_aliade_deg)
+            ? abs_deg0(live_aliade_deg)
             : null;
         if (current_deg === null) return;
         st.locked = true;
@@ -1576,24 +1388,22 @@ function compute_dynamic_brg2_distance() {
     const brg2_deg = b2.locked
         ? b2.deg
         : ((typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-            ? normalize_deg_0_359(live_aliade_deg)
+            ? abs_deg0(live_aliade_deg)
             : null);
 
     const lat2_e7 = b2.locked ? b2.lat_e7 : tel_state.lat;
     const lon2_e7 = b2.locked ? b2.lon_e7 : tel_state.lon;
 
     if (!b1.locked || typeof b1.deg !== 'number' || !isFinite(b1.deg) ||
-        typeof b1.lat_e7 !== 'number' || !isFinite(b1.lat_e7) ||
-        typeof b1.lon_e7 !== 'number' || !isFinite(b1.lon_e7) ||
+        !has_valid_e7(b1.lat_e7, b1.lon_e7) ||
         typeof brg2_deg !== 'number' || !isFinite(brg2_deg) ||
-        typeof lat2_e7 !== 'number' || !isFinite(lat2_e7) ||
-        typeof lon2_e7 !== 'number' || !isFinite(lon2_e7)) {
+        !has_valid_e7(lat2_e7, lon2_e7)) {
         return null;
     }
 
-    const hit = intersect_two_rays(
-        b1.lat_e7, b1.lon_e7, b1.deg,
-        lat2_e7, lon2_e7, brg2_deg
+    const hit = rays_2_latlon(
+        deg7_2_deg0(b1.lat_e7), deg7_2_deg0(b1.lon_e7), b1.deg,
+        deg7_2_deg0(lat2_e7), deg7_2_deg0(lon2_e7), brg2_deg
     );
 
     if (!hit || typeof hit.dist2_m !== 'number' || !isFinite(hit.dist2_m) || hit.dist2_m < 0) {
@@ -1610,22 +1420,26 @@ function estimate_wp_from_brg1() {
     const brg_deg = b1.locked
         ? b1.deg
         : ((typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-            ? normalize_deg_0_359(live_aliade_deg)
+            ? abs_deg0(live_aliade_deg)
             : null);
 
-    const origin_lat = b1.locked ? b1.lat_e7 : tel_state.lat;
-    const origin_lon = b1.locked ? b1.lon_e7 : tel_state.lon;
+    const origin_lat_e7 = b1.locked ? b1.lat_e7 : tel_state.lat;
+    const origin_lon_e7 = b1.locked ? b1.lon_e7 : tel_state.lon;
 
     if (typeof brg_deg !== 'number' || !isFinite(brg_deg) ||
-        typeof origin_lat !== 'number' || !isFinite(origin_lat) ||
-        typeof origin_lon !== 'number' || !isFinite(origin_lon)) {
+        !has_valid_e7(origin_lat_e7, origin_lon_e7)) {
         return;
     }
 
-    const dest = destination_from_bearing_dist(origin_lat, origin_lon, brg_deg, dist_m);
+    const dest = ray_dist_2_latlon(
+        deg7_2_deg0(origin_lat_e7),
+        deg7_2_deg0(origin_lon_e7),
+        brg_deg,
+        dist_m
+    );
     if (!dest) return;
 
-    write_e7_to_coord_inputs(dest.lat_e7, dest.lon_e7);
+    write_e7_to_coord_inputs(deg0_2_deg7(dest.lat), deg0_2_deg7(dest.lon));
 }
 
 function triangulate_wp() {
@@ -1636,7 +1450,7 @@ function triangulate_wp() {
     const brg2_deg = b2.locked
         ? b2.deg
         : ((typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-            ? normalize_deg_0_359(live_aliade_deg)
+            ? abs_deg0(live_aliade_deg)
             : null);
 
     const lat1_e7 = b1.locked ? b1.lat_e7 : null;
@@ -1644,29 +1458,33 @@ function triangulate_wp() {
     const lat2_e7 = b2.locked ? b2.lat_e7 : tel_state.lat;
     const lon2_e7 = b2.locked ? b2.lon_e7 : tel_state.lon;
 
-    const hit = intersect_two_rays(
-        lat1_e7, lon1_e7, brg1_deg,
-        lat2_e7, lon2_e7, brg2_deg
+    if (!has_valid_e7(lat1_e7, lon1_e7) || !has_valid_e7(lat2_e7, lon2_e7)) {
+        return;
+    }
+
+    const hit = rays_2_latlon(
+        deg7_2_deg0(lat1_e7), deg7_2_deg0(lon1_e7), brg1_deg,
+        deg7_2_deg0(lat2_e7), deg7_2_deg0(lon2_e7), brg2_deg
     );
     if (!hit) return;
 
-    write_e7_to_coord_inputs(hit.lat_e7, hit.lon_e7);
+    write_e7_to_coord_inputs(deg0_2_deg7(hit.lat), deg0_2_deg7(hit.lon));
 }
 
 function save_selected_waypoint() {
-    const lat_e7 = signed_deg_min_to_e7(
+    const lat_deg0 = degmin_2_latlon(
         wp_lat_deg_el ? wp_lat_deg_el.value : '',
         wp_lat_min_el ? wp_lat_min_el.value : ''
     );
-    const lon_e7 = signed_deg_min_to_e7(
+    const lon_deg0 = degmin_2_latlon(
         wp_lon_deg_el ? wp_lon_deg_el.value : '',
         wp_lon_min_el ? wp_lon_min_el.value : ''
     );
 
-    if (lat_e7 === null || lon_e7 === null) return;
+    if (lat_deg0 === null || lon_deg0 === null) return;
 
-    ui_state[`wp${selected_wp_index}_lat`] = lat_e7 | 0;
-    ui_state[`wp${selected_wp_index}_lon`] = lon_e7 | 0;
+    ui_state[`wp${selected_wp_index}_lat`] = deg0_2_deg7(lat_deg0) | 0;
+    ui_state[`wp${selected_wp_index}_lon`] = deg0_2_deg7(lon_deg0) | 0;
 
     render_waypoints_panel();
     render_dashboard();
@@ -1690,7 +1508,7 @@ function render_waypoints_panel() {
     }
 
     const live_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-        ? normalize_deg_0_359(live_aliade_deg)
+        ? abs_deg0(live_aliade_deg)
         : null;
 
     // BRG1
@@ -1782,7 +1600,7 @@ function render_dashboard() {
     // Fila 4: SOG / VMG & Alidada viva del móvil / Heading del barco
     line_sog_el.innerHTML         = format_line(tel_state.sog, 'SOG');
     line_vmg_el.innerHTML         = format_line(null, 'VMG');
-    line_aliade_live_el.innerHTML = format_line(live_aliade_deg !== null ? live_aliade_deg * 100 : null, 'ALIADE_LIVE');
+    line_aliade_live_el.innerHTML = format_line(live_aliade_deg !== null ? deg0_2_deg2(live_aliade_deg) : null, 'ALIADE_LIVE');
     line_heading_el.innerHTML     = format_line(tel_state.heading, 'HEADING');
 
     if (active_view === 'wayp') {
@@ -1815,7 +1633,7 @@ function on_beaufort_change() {
 function update_live_twa_readout() {
     if (!live_twa_readout_el) return;
     if (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg)) {
-        const norm = normalize_deg_0_359(live_aliade_deg);
+        const norm = abs_deg0(live_aliade_deg);
         live_twa_readout_el.innerText = 'TWA ' + String(norm).padStart(3, '0') + '°';
     } else {
         live_twa_readout_el.innerText = 'TWA ---°';
@@ -1876,15 +1694,15 @@ function sample_wind(tack_code = 0, commit_true_wind = false) {
     const spd_val = parseFloat(slider_aws_el.value);
     const slider_tws_kn = !isNaN(spd_val) ? spd_val : null;
     const sensor_twa_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-        ? normalize_deg_0_359(live_aliade_deg)
+        ? abs_deg0(live_aliade_deg)
         : null;
 
     if (commit_true_wind) {
         if (slider_tws_kn !== null) {
-            ui_state.tws = Math.round(slider_tws_kn * 100);
+            ui_state.tws = kn0_2_kn2(slider_tws_kn);
         }
         if (sensor_twa_deg !== null) {
-            ui_state.twa = sensor_twa_deg * 100;
+            ui_state.twa = deg0_2_deg2(sensor_twa_deg);
         }
     }
 
@@ -1895,13 +1713,13 @@ function sample_wind(tack_code = 0, commit_true_wind = false) {
     const effective_twa_deg = commit_true_wind
         ? sensor_twa_deg
         : (typeof ui_state.twa === 'number' && isFinite(ui_state.twa)
-            ? normalize_deg_0_359(ui_state.twa / 100)
+            ? abs_deg0(deg2_2_deg0(ui_state.twa))
             : sensor_twa_deg);
 
     const effective_tws_kn = commit_true_wind
         ? slider_tws_kn
         : (typeof ui_state.tws === 'number' && isFinite(ui_state.tws)
-            ? Number((ui_state.tws / 100).toFixed(1))
+            ? Number((kn2_2_kn0(ui_state.tws)).toFixed(1))
             : slider_tws_kn);
 
     const sample_entry = {
@@ -2043,11 +1861,11 @@ function handle_orientation(event, is_abs_listener = false) {
     }
 
     if (heading !== null) {
-        const norm = normalize_deg_0_359(heading);
+        const norm = abs_deg0(heading);
         if (live_aliade_deg !== norm) {
             live_aliade_deg = norm;
             if (line_aliade_live_el) {
-                line_aliade_live_el.innerHTML = format_line(live_aliade_deg * 100, 'ALIADE_LIVE');
+                line_aliade_live_el.innerHTML = format_line(deg0_2_deg2(live_aliade_deg), 'ALIADE_LIVE');
             }
             update_live_twa_readout();
             render_dashboard();
