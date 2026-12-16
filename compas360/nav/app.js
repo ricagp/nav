@@ -29,9 +29,6 @@ const WAYPOINT_NAMES = [
     'Aux'
 ];
 
-const MAX_WIND_SAMPLES = 20;
-const WIND_SAMPLES_STORAGE_KEY = 'isha_wind_samples_v1';
-
 // Estado espejo de struct MsgTelemetry (64 bytes, little-endian)
 const tel_state = {
     msg_id:    0,
@@ -80,7 +77,6 @@ let pending_ui_state = null;  // Copia del MsgUI pendiente si vamos por delante 
 // Variables auxiliares locales de interfaz
 let selected_wp_index = 0;
 let live_aliade_deg   = null;
-let wind_samples      = [];
 
 // Estado local del panel de waypoints (alidada y triangulación)
 let wayp_panel_opened = false;
@@ -147,29 +143,6 @@ const wp_brg2_val_el      = document.getElementById('wp_brg2_val');
 const wp_brg2_fix_el      = document.getElementById('wp_brg2_fix');
 const btn_lock_brg2_el    = document.getElementById('btn_lock_brg2');
 const wp_brg2_dist_val_el = document.getElementById('wp_brg2_dist_val');
-
-const BEAUFORT_RANGES = {
-    1:  { min: 0.0,  max: 4.0 },
-    2:  { min: 4.0,  max: 7.0 },
-    3:  { min: 7.0,  max: 11.0 },
-    4:  { min: 11.0, max: 16.0 },
-    5:  { min: 16.0, max: 21.0 },
-    6:  { min: 21.0, max: 27.0 },
-    7:  { min: 27.0, max: 33.0 },
-    8:  { min: 33.0, max: 40.0 },
-    9:  { min: 40.0, max: 47.0 },
-    10: { min: 47.0, max: 55.0 },
-    11: { min: 55.0, max: 63.0 },
-    12: { min: 63.0, max: 80.0 }
-};
-
-const select_beaufort_el    = document.getElementById('select_beaufort');
-const slider_aws_el         = document.getElementById('slider_aws');
-const slider_min_label_el   = document.getElementById('slider_min_label');
-const slider_max_label_el   = document.getElementById('slider_max_label');
-const slider_aws_readout_el = document.getElementById('slider_aws_readout');
-const live_twa_readout_el   = document.getElementById('live_twa_readout') || document.getElementById('live_awa_readout');
-const wind_samples_tbody_el = document.getElementById('wind_samples_tbody');
 
 const map_canvas_el = document.getElementById('map-canvas');
 const map_ctx       = map_canvas_el ? map_canvas_el.getContext('2d') : null;
@@ -1392,121 +1365,6 @@ function render_dashboard() {
     }
     if (active_view === 'map') {
         render_map_canvas();
-    }
-}
-
-function update_slider_readout() {
-    const val = parseFloat(slider_aws_el.value);
-    if (!isNaN(val)) {
-        slider_aws_readout_el.innerText = val.toFixed(1) + ' kn';
-    }
-}
-
-function on_beaufort_change() {
-    const force = Number(select_beaufort_el.value);
-    const range = BEAUFORT_RANGES[force] || BEAUFORT_RANGES[4];
-    slider_aws_el.min = String(range.min);
-    slider_aws_el.max = String(range.max);
-    const mid = Number(((range.min + range.max) / 2).toFixed(1));
-    slider_aws_el.value = String(mid);
-    slider_min_label_el.innerText = range.min.toFixed(1) + ' kn';
-    slider_max_label_el.innerText = (force === 12 ? '≥' : '') + range.max.toFixed(1) + ' kn';
-    update_slider_readout();
-}
-
-function update_live_twa_readout() {
-    if (!live_twa_readout_el) return;
-    if (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg)) {
-        const norm = abs_deg0(live_aliade_deg);
-        live_twa_readout_el.innerText = 'TWA ' + String(norm).padStart(3, '0') + '°';
-    } else {
-        live_twa_readout_el.innerText = 'TWA ---°';
-    }
-}
-
-function render_wind_samples_table() {
-    if (!wind_samples_tbody_el) return;
-    if (!Array.isArray(wind_samples) || wind_samples.length === 0) {
-        wind_samples_tbody_el.innerHTML = '';
-        return;
-    }
-    const rows_html = wind_samples.map((s) => {
-        const twa_str = (typeof s.twa_deg === 'number' && isFinite(s.twa_deg))
-            ? `${String(s.twa_deg).padStart(3, '0')}°`
-            : '---°';
-        const tws_str = (typeof s.tws_kn === 'number' && isFinite(s.tws_kn))
-            ? `${s.tws_kn.toFixed(1)} kn`
-            : '--.- kn';
-        const tack_label = s.tack === 1 ? 'PORT' : (s.tack === 2 ? 'STBD' : 'WIND');
-        return `<tr><td>${s.time_str}</td><td>${twa_str}</td><td>${tws_str}</td><td>${tack_label}</td></tr>`;
-    }).join('');
-    wind_samples_tbody_el.innerHTML = rows_html;
-}
-
-function load_stored_wind_samples() {
-    try {
-        const raw_json = localStorage.getItem(WIND_SAMPLES_STORAGE_KEY);
-        if (raw_json) {
-            const parsed = JSON.parse(raw_json);
-            if (Array.isArray(parsed)) {
-                wind_samples = parsed.slice(0, MAX_WIND_SAMPLES);
-            }
-        }
-    } catch (e) {
-        wind_samples = [];
-    }
-    render_wind_samples_table();
-}
-
-function sample_wind(tack_code = 0, commit_true_wind = false) {
-    const spd_val = parseFloat(slider_aws_el.value);
-    const slider_tws_kn = !isNaN(spd_val) ? spd_val : null;
-    const sensor_twa_deg = (typeof live_aliade_deg === 'number' && isFinite(live_aliade_deg))
-        ? abs_deg0(live_aliade_deg)
-        : null;
-
-    if (commit_true_wind) {
-        if (slider_tws_kn !== null) {
-            ui_state.tws = kn0_2_kn2(slider_tws_kn);
-        }
-        if (sensor_twa_deg !== null) {
-            ui_state.twa = deg0_2_deg2(sensor_twa_deg);
-        }
-    }
-
-    if (tack_code === 1 || tack_code === 2) {
-        ui_state.tack_flags = (ui_state.tack_flags & ~TACK_MASK) | (tack_code & TACK_MASK);
-    }
-
-    const effective_twa_deg = commit_true_wind
-        ? sensor_twa_deg
-        : (typeof ui_state.twa === 'number' && isFinite(ui_state.twa)
-            ? abs_deg0(deg2_2_deg0(ui_state.twa))
-            : sensor_twa_deg);
-
-    const effective_tws_kn = commit_true_wind
-        ? slider_tws_kn
-        : (typeof ui_state.tws === 'number' && isFinite(ui_state.tws)
-            ? Number((kn2_2_kn0(ui_state.tws)).toFixed(1))
-            : slider_tws_kn);
-
-    const sample_entry = {
-        ts: Date.now(),
-        time_str: format_sample_clock(),
-        twa_deg: effective_twa_deg,
-        tws_kn: effective_tws_kn,
-        tack: tack_code
-    };
-    wind_samples = [sample_entry, ...wind_samples].slice(0, MAX_WIND_SAMPLES);
-    try {
-        localStorage.setItem(WIND_SAMPLES_STORAGE_KEY, JSON.stringify(wind_samples));
-    } catch (e) {}
-    render_wind_samples_table();
-
-    if (commit_true_wind) {
-        CliSendUI(ui_state, true);
-    } else {
-        render_dashboard();
     }
 }
 
