@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#111827">
+    <title>ISHA - Tactical Regatta</title>
+    <link rel="manifest" href="manifest.json">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body class="day_mode">
+
+    <main>
+        <!-- COMPACT HEADER: BLE / LINE STATUS + HAMBURGER MENU -->
+        <div class="status_header">
+            <div class="line_status_box">
+                <span id="led" class="led" title="Disconnected"></span>
+                <span id="ble_status_text" class="line_status_text">BLE: OFF</span>
+                <button type="button" id="btn_ble_connect" class="theme_btn" onclick="toggle_ble_connection()">Connect BLE</button>
+                <span id="race_line_status_text" class="line_status_text">LINE: NOT SET</span>
+            </div>
+            <button type="button" id="btn_hamburger" class="hamburger_btn" onclick="toggle_theme_menu(event)" aria-label="Display Mode Menu" title="Display Mode">
+                <span class="hamburger_line"></span>
+                <span class="hamburger_line"></span>
+                <span class="hamburger_line"></span>
+            </button>
+
+            <!-- DISPLAY MODE DROPDOWN MENU (DAY / NIGHT / DARK) -->
+            <div id="theme_menu" class="theme_menu">
+                <div class="menu_header">DISPLAY MODE</div>
+                <div class="theme_row">
+                    <button type="button" id="btn_day" class="theme_btn selected" onclick="set_theme('day')">☀️ Day</button>
+                    <button type="button" id="btn_night" class="theme_btn" onclick="set_theme('night')">🌙 Night</button>
+                    <button type="button" id="btn_dark" class="theme_btn" onclick="set_theme('dark')">💻 Dark</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- MAIN GRID: 4 ROWS X 2 COLUMNS -->
+        <div id="dashboard_grid" class="dashboard_grid">
+            <!-- ROW 1: POSITION (lat/lon) & TARGET (target_id / wpX_lat, wpX_lon) -->
+            <div id="widget_pos" class="widget_card toggle_card" data-row="1" onclick="toggle_view('map')">
+                <div id="line_lat" class="widget_line"></div>
+                <div id="line_lon" class="widget_line secondary"></div>
+            </div>
+            <div id="widget_wayp" class="widget_card toggle_card" data-row="1" onclick="toggle_view('wayp')">
+                <div id="line_target_id" class="widget_line"></div>
+                <div id="line_target_nav" class="widget_line secondary"></div>
+            </div>
+
+            <!-- ROW 2: WIND (awa/aws) & TIME/START (unix_time/secs_start) -->
+            <div id="widget_wind" class="widget_card toggle_card" data-row="2" onclick="toggle_view('wind')">
+                <div id="line_awa" class="widget_line"></div>
+                <div id="line_aws" class="widget_line secondary"></div>
+            </div>
+            <div id="widget_time" class="widget_card toggle_card" data-row="2" onclick="toggle_view('time')">
+                <div id="line_unix_time" class="widget_line"></div>
+                <div id="line_secs_start" class="widget_line secondary"></div>
+            </div>
+
+            <!-- ROW 3: COURSE/ALIDADE (cog/aliade) & ATTITUDE (roll/pitch) -->
+            <div id="widget_nav" class="widget_card" data-row="3">
+                <div id="line_cog" class="widget_line"></div>
+                <div id="line_aliade" class="widget_line secondary"></div>
+            </div>
+            <div id="widget_att" class="widget_card" data-row="3">
+                <div id="line_roll" class="widget_line"></div>
+                <div id="line_pitch" class="widget_line secondary"></div>
+            </div>
+
+            <!-- ROW 4: SPEED (sog/vmg) & HEADING (aliade_live/heading) -->
+            <div id="widget_spd" class="widget_card" data-row="4">
+                <div id="line_sog" class="widget_line"></div>
+                <div id="line_vmg" class="widget_line secondary"></div>
+            </div>
+            <div id="widget_hdg" class="widget_card" data-row="4">
+                <div id="line_aliade_live" class="widget_line"></div>
+                <div id="line_heading" class="widget_line secondary"></div>
+            </div>
+        </div>
+
+        <!-- PANEL 1: MAP (HIDES ROWS 2 ONWARD) -->
+        <div id="panel_map" class="sub_panel">
+            <div class="map-view">
+                <div class="map-canvas-wrapper">
+                    <div id="leaflet-map" aria-hidden="true"></div>
+                    <canvas id="map-canvas" aria-label="Map and waypoints plotter"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- PANEL 2: WAYPOINTS -->
+        <div id="panel_wayp" class="sub_panel">
+            <div class="wp_bar">
+                <button type="button" class="theme_btn wp_btn active" data-wp="0" onclick="select_waypoint_slot(0)">0</button>
+                <button type="button" class="theme_btn wp_btn" data-wp="1" onclick="select_waypoint_slot(1)">1</button>
+                <button type="button" class="theme_btn wp_btn" data-wp="2" onclick="select_waypoint_slot(2)">2</button>
+                <button type="button" class="theme_btn wp_btn" data-wp="3" onclick="select_waypoint_slot(3)">3</button>
+                <button type="button" class="theme_btn wp_btn" data-wp="4" onclick="select_waypoint_slot(4)">4</button>
+                <button type="button" class="theme_btn wp_btn" data-wp="5" onclick="select_waypoint_slot(5)">5</button>
+            </div>
+
+            <div class="slider_header">
+                <span id="wp_selected_name" class="fmt_lbl">WP0 Port</span>
+            </div>
+
+            <div class="slider_box">
+                <div class="slider_header">
+                    <span>
+                        <label for="wp_lat_deg" class="fmt_lbl">Lat</label>
+                        <input type="number" id="wp_lat_deg" min="-90" max="90" step="1" placeholder="±00">
+                        <span class="fmt_deg">°</span>
+                        <input type="number" id="wp_lat_min" min="0" max="59.999" step="0.001" placeholder="00.000">
+                        <span class="fmt_unit">'</span>
+                    </span>
+                    <button type="button" id="btn_wp_current" class="theme_btn" onclick="copy_current_gps_to_wp()">Current</button>
+                </div>
+                <div class="slider_header">
+                    <span>
+                        <label for="wp_lon_deg" class="fmt_lbl">Lon</label>
+                        <input type="number" id="wp_lon_deg" min="-180" max="180" step="1" placeholder="±000">
+                        <span class="fmt_deg">°</span>
+                        <input type="number" id="wp_lon_min" min="0" max="59.999" step="0.001" placeholder="00.000">
+                        <span class="fmt_unit">'</span>
+                    </span>
+                </div>
+            </div>
+
+            <div class="slider_box">
+                <div class="slider_header">
+                    <span>
+                        <span class="fmt_lbl">BRG1</span>
+                        <span id="wp_brg1_val" class="fmt_val">---°</span>
+                        <span id="wp_brg1_fix" class="fmt_unit">(-° --.-'N · -° --.-'E)</span>
+                    </span>
+                    <button type="button" id="btn_lock_brg1" class="theme_btn" onclick="toggle_lock_bearing(1)">Lock</button>
+                </div>
+                <div class="slider_header">
+                    <span>
+                        <label for="wp_dist_m" class="fmt_lbl">Dist</label>
+                        <input type="number" id="wp_dist_m" min="0" step="1" placeholder="0">
+                        <span class="fmt_unit">m</span>
+                    </span>
+                    <button type="button" id="btn_estimate_wp" class="theme_btn" onclick="estimate_wp_from_brg1()">Estimate</button>
+                </div>
+            </div>
+
+            <div class="slider_box">
+                <div class="slider_header">
+                    <span>
+                        <span class="fmt_lbl">BRG2</span>
+                        <span id="wp_brg2_val" class="fmt_val">---°</span>
+                        <span id="wp_brg2_fix" class="fmt_unit">(-° --.-'N · -° --.-'E)</span>
+                    </span>
+                    <button type="button" id="btn_lock_brg2" class="theme_btn" onclick="toggle_lock_bearing(2)">Lock</button>
+                </div>
+                <div class="slider_header">
+                    <span>
+                        <span class="fmt_lbl">Dist</span>
+                        <span id="wp_brg2_dist_val" class="fmt_val">---</span>
+                        <span class="fmt_unit">m</span>
+                    </span>
+                    <button type="button" id="btn_triangle_wp" class="theme_btn" onclick="triangulate_wp()">Triangle</button>
+                </div>
+            </div>
+
+            <div class="theme_row">
+                <button type="button" id="btn_save_wp" class="btn_tack btn_set" onclick="save_selected_waypoint()">Save</button>
+                <button type="button" id="btn_set_target_wp" class="btn_tack btn_wind" onclick="set_selected_waypoint_target()">Set Target</button>
+            </div>
+        </div>
+        
+        <!-- PANEL 3: APPARENT / TRUE WIND DISPLAY (HIDES ROWS 3 ONWARD) -->
+        <div id="panel_wind" class="sub_panel">
+            <div class="wind_form">
+                <div class="wind_row_top">
+                    <div id="live_twa_readout" class="dir_readout">TWA ---°</div>
+                    <select id="select_beaufort" aria-label="Beaufort" onchange="on_beaufort_change()">
+                        <option value="1" selected>F1</option>
+                        <option value="2">F2</option>
+                        <option value="3">F3</option>
+                        <option value="4">F4</option>
+                        <option value="5">F5</option>
+                        <option value="6">F6</option>
+                        <option value="7">F7</option>
+                        <option value="8">F8</option>
+                        <option value="9">F9</option>
+                        <option value="10">F10</option>
+                        <option value="11">F11</option>
+                        <option value="12">F12</option>
+                    </select>
+                    <div class="slider_box">
+                        <div class="slider_header">
+                            <span id="slider_aws_readout">2.0 kn</span>
+                        </div>
+                        <input type="range" id="slider_aws" class="wind_slider" min="0" max="4" step="0.1" value="2.0" oninput="update_slider_readout()">
+                        <div class="slider_bounds">
+                            <span id="slider_min_label">0.0 kn</span>
+                            <span id="slider_max_label">4.0 kn</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="tack_actions">
+                    <button type="button" class="btn_tack btn_port" onclick="sample_wind(1, false)">PORT</button>
+                    <button type="button" class="btn_tack btn_wind" onclick="sample_wind(0, true)">WIND</button>
+                    <button type="button" class="btn_tack btn_stbd" onclick="sample_wind(2, false)">STBD</button>
+                </div>
+            </div>
+            <div class="samples_table_wrap">
+                <table class="samples_table">
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>TWA</th>
+                            <th>TWS</th>
+                            <th>Tack</th>
+                        </tr>
+                    </thead>
+                    <tbody id="wind_samples_tbody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- PANEL 4: START MANAGEMENT (HIDES ROWS 3 ONWARD, KEEPS ROWS 1 AND 2) -->
+        <div id="panel_time" class="sub_panel">
+            <h2>Start Management</h2>
+            <p>Start timer countdown, sync &amp; line bias controls.</p>
+            <div class="theme_row">
+                <button type="button" id="btn_start_10" class="theme_btn">10</button>
+                <button type="button" id="btn_start_5" class="theme_btn">5</button>
+                <button type="button" id="btn_start_1" class="theme_btn">1</button>
+                <button type="button" id="btn_start_0" class="theme_btn">0</button>
+            </div>
+        </div>
+    </main>
+
+    <script src="navmath.js"></script>
+    <script src="format.js"></script>
+    <script src="wind.js"></script>
+    <script src="comm.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

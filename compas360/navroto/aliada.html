@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Alidada Óptica - Visor de Marcación</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body {
+      background: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100dvh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    #viewport {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      overflow: hidden;
+      background: #0a0f18;
+    }
+
+    video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform-origin: center center;
+    }
+
+    /* Retícula óptica de alidada */
+    .reticle-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    .vertical-sight {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 2px;
+      background: rgba(239, 68, 68, 0.9);
+      transform: translateX(-50%);
+      box-shadow: 0 0 6px rgba(0, 0, 0, 0.8);
+    }
+
+    .horizon-line {
+      position: absolute;
+      left: 15%;
+      right: 15%;
+      top: 50%;
+      height: 1.5px;
+      background: rgba(255, 255, 255, 0.55);
+      transform-origin: center center;
+      box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+    }
+
+    .center-ring {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 44px;
+      height: 44px;
+      border: 2px solid rgba(239, 68, 68, 0.95);
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 8px rgba(0, 0, 0, 0.7);
+    }
+
+    /* HUD Superior: Rumbo en vivo y GPS */
+    .top-hud {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    .bearing-box {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(6px);
+      border: 1.5px solid rgba(255, 255, 255, 0.25);
+      border-radius: 12px;
+      padding: 6px 18px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bearing-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: #94a3b8;
+      text-transform: uppercase;
+    }
+
+    .bearing-value {
+      font-size: 38px;
+      font-weight: 800;
+      line-height: 1.05;
+      color: #38bdf8;
+    }
+
+    .gps-pill {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #e2e8f0;
+    }
+
+    /* Cinta de rumbo graduada */
+    .compass-tape {
+      width: 100%;
+      max-width: 340px;
+      background: rgba(15, 23, 42, 0.65);
+      border-radius: 8px;
+      padding: 4px 10px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 800;
+      color: #cbd5e1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .compass-tape span.center-tick {
+      color: #ef4444;
+    }
+
+    /* Panel de marcaciones fijadas */
+    .locks-panel {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    .lock-card {
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lock-card.result {
+      border-color: #22c55e;
+      background: rgba(20, 83, 45, 0.85);
+    }
+
+    /* Barra inferior de controles */
+    .controls {
+      background: #0f172a;
+      border-top: 1px solid #334155;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .zoom-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #94a3b8;
+    }
+
+    .zoom-row input[type="range"] {
+      flex: 1;
+      accent-color: #0284c7;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 12px 8px;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      color: #fff;
+      background: #1e293b;
+      border: 1px solid #475569;
+    }
+
+    button:active {
+      transform: scale(0.98);
+    }
+
+    button.primary {
+      background: #0284c7;
+      border-color: #0284c7;
+    }
+
+    button.locked {
+      background: #dc2626;
+      border-color: #dc2626;
+    }
+
+    /* Overlay inicial para permisos (iOS/Android HTTPS) */
+    #start-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.94);
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 24px;
+      gap: 16px;
+    }
+
+    #start-overlay h1 {
+      font-size: 22px;
+      color: #f8fafc;
+    }
+
+    #start-overlay p {
+      font-size: 14px;
+      color: #94a3b8;
+      max-width: 340px;
+      line-height: 1.4;
+    }
+
+    #start-overlay button {
+      padding: 14px 24px;
+      font-size: 16px;
+      background: #0284c7;
+      border: none;
+    }
+
+    .warn-msg {
+      font-size: 12px;
+      color: #fbbf24;
+      max-width: 340px;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="start-overlay">
+    <h1>Alidada Óptica</h1>
+    <p>Apunta con la línea roja central a la boya o referencia a través de la cámara para tomar demoras compensadas por inclinación y fijar posición.</p>
+    <button id="btn-start">Activar Cámara y Brújula</button>
+    <div id="status-msg" class="warn-msg"></div>
+  </div>
+
+  <div id="viewport">
+    <video id="camera" autoplay playsinline muted></video>
+
+    <div class="reticle-layer">
+      <div id="horizon" class="horizon-line"></div>
+      <div class="vertical-sight"></div>
+      <div class="center-ring"></div>
+    </div>
+
+    <div class="top-hud">
+      <div class="bearing-box">
+        <div class="bearing-label">Demora Óptica (BRG)</div>
+        <div id="brg-live" class="bearing-value">---°</div>
+      </div>
+
+      <div class="compass-tape">
+        <span id="tape-left">---°</span>
+        <span class="center-tick">▲</span>
+        <span id="tape-right">---°</span>
+      </div>
+
+      <div id="gps-live" class="gps-pill">GPS: buscando señal...</div>
+    </div>
+
+    <div class="locks-panel">
+      <div class="lock-card">
+        <span>BRG 1: <strong id="lock1-brg">---°</strong></span>
+        <span id="lock1-pos" style="color:#94a3b8;font-size:12px;">Sin fijar</span>
+      </div>
+      <div class="lock-card">
+        <span>BRG 2: <strong id="lock2-brg">---°</strong></span>
+        <span id="lock2-pos" style="color:#94a3b8;font-size:12px;">Sin fijar</span>
+      </div>
+      <div id="fix-card" class="lock-card result" style="display:none;">
+        <span>Posición fijada:</span>
+        <strong id="fix-coords">-° --.---'N · -° --.---'E</strong>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="zoom-row">
+      <span>Zoom</span>
+      <input id="zoom-slider" type="range" min="1" max="4" step="0.1" value="1" />
+      <span id="zoom-val">1.0x</span>
+    </div>
+    <div class="btn-row">
+      <button id="btn-lock1" class="primary">Fijar BRG 1</button>
+      <button id="btn-lock2" class="primary">Fijar BRG 2</button>
+      <button id="btn-clear">Limpiar</button>
+    </div>
+  </div>
+
+  <script>
+    const videoEl      = document.getElementById('camera');
+    const brgLiveEl    = document.getElementById('brg-live');
+    const tapeLeftEl   = document.getElementById('tape-left');
+    const tapeRightEl  = document.getElementById('tape-right');
+    const gpsLiveEl    = document.getElementById('gps-live');
+    const horizonEl    = document.getElementById('horizon');
+    const zoomSliderEl = document.getElementById('zoom-slider');
+    const zoomValEl    = document.getElementById('zoom-val');
+
+    const lock1BrgEl   = document.getElementById('lock1-brg');
+    const lock1PosEl   = document.getElementById('lock1-pos');
+    const lock2BrgEl   = document.getElementById('lock2-brg');
+    const lock2PosEl   = document.getElementById('lock2-pos');
+    const fixCardEl    = document.getElementById('fix-card');
+    const fixCoordsEl  = document.getElementById('fix-coords');
+
+    const btnLock1     = document.getElementById('btn-lock1');
+    const btnLock2     = document.getElementById('btn-lock2');
+    const btnClear     = document.getElementById('btn-clear');
+    const btnStart     = document.getElementById('btn-start');
+    const overlayEl    = document.getElementById('start-overlay');
+    const statusMsgEl  = document.getElementById('status-msg');
+
+    let smoothBearing = null;
+    let currentBearing = null;
+    let currentPos = null; // { lat, lon, acc }
+    let videoTrack = null;
+
+    const fixes = {
+      1: null, // { brg, lat, lon }
+      2: null
+    };
+
+    function norm360(deg) {
+      return ((deg % 360) + 360) % 360;
+    }
+
+    function formatDM(deg, isLat) {
+      if (typeof deg !== 'number' || !isFinite(deg)) return isLat ? "-° --.---'N" : "-° --.---'E";
+      const hemi = isLat ? (deg >= 0 ? 'N' : 'S') : (deg >= 0 ? 'E' : 'W');
+      const abs = Math.abs(deg);
+      let d = Math.floor(abs);
+      let m = (abs - d) * 60;
+      if (m >= 59.9995) {
+        m = 0;
+        d += 1;
+      }
+      return `${d}° ${m.toFixed(3).padStart(6, '0')}'${hemi}`;
+    }
+
+    function formatCoords(lat, lon) {
+      return `${formatDM(lat, true)} · ${formatDM(lon, false)}`;
+    }
+
+    // Cálculo de rumbo hacia donde apunta la cámara trasera (-Z del dispositivo)
+    // compensado en 3D por pitch (beta) y roll (gamma) mediante matriz de rotación ZXY
+    function computeCameraBearing(alphaDeg, betaDeg, gammaDeg) {
+      const deg2rad = Math.PI / 180;
+      const a = alphaDeg * deg2rad;
+      const b = betaDeg * deg2rad;
+      const g = gammaDeg * deg2rad;
+
+      const cA = Math.cos(a), sA = Math.sin(a);
+      const cB = Math.cos(b), sB = Math.sin(b);
+      const cG = Math.cos(g), sG = Math.sin(g);
+
+      // Vector de visión de la cámara trasera = -Z local = [0, 0, -1]
+      // Rotación intrínseca Z(alpha) * X(beta) * Y(gamma) aplicada a [0, 0, -1]:
+      const vx = -cA * sG - sA * sB * cG;
+      const vy = -sA * sG + cA * sB * cG;
+
+      // Azimut desde el Norte (+Y) hacia el Este (+X)
+      const headingRad = Math.atan2(vx, vy);
+      return norm360(headingRad * (180 / Math.PI));
+    }
+
+    // Suavizado circular exponencial para evitar saltos por vibración
+    function updateSmoothBearing(rawDeg) {
+      if (smoothBearing === null) {
+        smoothBearing = rawDeg;
+      } else {
+        let diff = rawDeg - smoothBearing;
+        while (diff > 180) diff -= 360;
+        while (diff < -180) diff += 360;
+        smoothBearing = norm360(smoothBearing + diff * 0.22);
+      }
+
+      currentBearing = Math.round(smoothBearing) % 360;
+      const brgStr = String(currentBearing).padStart(3, '0') + '°';
+      brgLiveEl.textContent = brgStr;
+      tapeLeftEl.textContent = String(norm360(currentBearing - 15)).padStart(3, '0') + '°';
+      tapeRightEl.textContent = String(norm360(currentBearing + 15)).padStart(3, '0') + '°';
+    }
+
+    function handleOrientation(event) {
+      if (!event) return;
+
+      let heading = null;
+
+      // iOS ofrece webkitCompassHeading (ya compensado respecto al norte magnético)
+      if (typeof event.webkitCompassHeading === 'number' && isFinite(event.webkitCompassHeading)) {
+        heading = norm360(event.webkitCompassHeading);
+      } else if (
+        (event.absolute === true || event.type === 'deviceorientationabsolute') &&
+        typeof event.alpha === 'number' &&
+        typeof event.beta === 'number' &&
+        typeof event.gamma === 'number'
+      ) {
+        heading = computeCameraBearing(event.alpha, event.beta, event.gamma);
+      }
+
+      if (heading !== null) {
+        updateSmoothBearing(heading);
+      }
+
+      // Nivel de horizonte artificial usando gamma (inclinación lateral)
+      if (typeof event.gamma === 'number' && isFinite(event.gamma)) {
+        const tilt = Math.max(-45, Math.min(45, event.gamma));
+        horizonEl.style.transform = `rotate(${-tilt}deg)`;
+      }
+    }
+
+    // Intersección de dos marcaciones (triangulación)
+    function intersectBearings(p1, p2) {
+      const toRad = (d) => (d * Math.PI) / 180;
+      const lat0 = toRad((p1.lat + p2.lat) / 2);
+      const mPerDegLat = 111132.92 - 559.82 * Math.cos(2 * lat0) + 1.175 * Math.cos(4 * lat0);
+      const mPerDegLon = 111412.84 * Math.cos(lat0) - 93.5 * Math.cos(3 * lat0);
+
+      const x1 = 0, y1 = 0;
+      const x2 = (p2.lon - p1.lon) * mPerDegLon;
+      const y2 = (p2.lat - p1.lat) * mPerDegLat;
+
+      const r1 = toRad(p1.brg);
+      const r2 = toRad(p2.brg);
+      const dx1 = Math.sin(r1), dy1 = Math.cos(r1);
+      const dx2 = Math.sin(r2), dy2 = Math.cos(r2);
+
+      const det = dx1 * dy2 - dy1 * dx2;
+      if (Math.abs(det) < 1e-5) return null;
+
+      const t1 = ((x2 - x1) * dy2 - (y2 - y1) * dx2) / det;
+      const t2 = ((x2 - x1) * dy1 - (y2 - y1) * dx1) / det;
+      if (t1 < 0 || t2 < 0) return null;
+
+      const ix = x1 + t1 * dx1;
+      const iy = y1 + t1 * dy1;
+
+      return {
+        lat: p1.lat + iy / mPerDegLat,
+        lon: p1.lon + ix / mPerDegLon
+      };
+    }
+
+    function updateFixesUI() {
+      if (fixes[1]) {
+        lock1BrgEl.textContent = String(fixes[1].brg).padStart(3, '0') + '°';
+        lock1PosEl.textContent = formatCoords(fixes[1].lat, fixes[1].lon);
+        btnLock1.textContent = 'Actualizar 1';
+        btnLock1.classList.add('locked');
+      } else {
+        lock1BrgEl.textContent = '---°';
+        lock1PosEl.textContent = 'Sin fijar';
+        btnLock1.textContent = 'Fijar BRG 1';
+        btnLock1.classList.remove('locked');
+      }
+
+      if (fixes[2]) {
+        lock2BrgEl.textContent = String(fixes[2].brg).padStart(3, '0') + '°';
+        lock2PosEl.textContent = formatCoords(fixes[2].lat, fixes[2].lon);
+        btnLock2.textContent = 'Actualizar 2';
+        btnLock2.classList.add('locked');
+      } else {
+        lock2BrgEl.textContent = '---°';
+        lock2PosEl.textContent = 'Sin fijar';
+        btnLock2.textContent = 'Fijar BRG 2';
+        btnLock2.classList.remove('locked');
+      }
+
+      if (fixes[1] && fixes[2] && fixes[1].lat !== null && fixes[2].lat !== null) {
+        const hit = intersectBearings(fixes[1], fixes[2]);
+        fixCardEl.style.display = 'flex';
+        if (hit) {
+          fixCoordsEl.textContent = formatCoords(hit.lat, hit.lon);
+        } else {
+          fixCoordsEl.textContent = 'Marcaciones sin cruce válido';
+        }
+      } else {
+        fixCardEl.style.display = 'none';
+      }
+    }
+
+    function lockBearing(slot) {
+      if (currentBearing === null) return;
+      fixes[slot] = {
+        brg: currentBearing,
+        lat: currentPos ? currentPos.lat : null,
+        lon: currentPos ? currentPos.lon : null
+      };
+      updateFixesUI();
+    }
+
+    btnLock1.addEventListener('click', () => lockBearing(1));
+    btnLock2.addEventListener('click', () => lockBearing(2));
+    btnClear.addEventListener('click', () => {
+      fixes[1] = null;
+      fixes[2] = null;
+      updateFixesUI();
+    });
+
+    zoomSliderEl.addEventListener('input', async () => {
+      const z = parseFloat(zoomSliderEl.value);
+      zoomValEl.textContent = z.toFixed(1) + 'x';
+      if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
+        const caps = videoTrack.getCapabilities();
+        if (caps.zoom) {
+          const clamped = Math.max(caps.zoom.min, Math.min(caps.zoom.max, z));
+          try {
+            await videoTrack.applyConstraints({ advanced: [{ zoom: clamped }] });
+            return;
+          } catch (e) {}
+        }
+      }
+      // Fallback por escala CSS si la cámara no expone zoom óptico/hardware
+      videoEl.style.transform = `scale(${z})`;
+    });
+
+    async function startApp() {
+      statusMsgEl.textContent = '';
+
+      // 1. Permisos de brújula en iOS
+      if (typeof DeviceOrientationEvent !== 'undefined' &&
+          typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const res = await DeviceOrientationEvent.requestPermission();
+          if (res !== 'granted') {
+            statusMsgEl.textContent = 'Permiso de orientación denegado.';
+            return;
+          }
+        } catch (err) {
+          statusMsgEl.textContent = 'No se pudo solicitar el permiso de orientación.';
+          return;
+        }
+      }
+
+      // 2. Cámara trasera
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        videoTrack = stream.getVideoTracks()[0] || null;
+      } catch (err) {
+        statusMsgEl.textContent = 'No se pudo abrir la cámara (requiere HTTPS o localhost).';
+      }
+
+      // 3. Sensores de orientación absoluta
+      if ('ondeviceorientationabsolute' in window) {
+        window.addEventListener('deviceorientationabsolute', handleOrientation, true);
+      }
+      window.addEventListener('deviceorientation', handleOrientation, true);
+
+      // 4. Geolocalización continua
+      if ('geolocation' in navigator) {
+        navigator.geolocation.watchPosition(
+          (pos) => {
+            currentPos = {
+              lat: pos.coords.latitude,
+              lon: pos.coords.longitude,
+              acc: Math.round(pos.coords.accuracy)
+            };
+            gpsLiveEl.textContent = `${formatCoords(currentPos.lat, currentPos.lon)} (±${currentPos.acc}m)`;
+          },
+          () => {
+            gpsLiveEl.textContent = 'GPS: sin permiso o sin señal';
+          },
+          { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+        );
+      }
+
+      overlayEl.style.display = 'none';
+    }
+
+    btnStart.addEventListener('click', startApp);
+  </script>
+</body>
+</html>

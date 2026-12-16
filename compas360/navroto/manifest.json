@@ -1,0 +1,12 @@
+{
+  "id": "./",
+  "name": "ISHA - Tactical Regatta",
+  "short_name": "ISHA",
+  "description": "Tactical telemetry and regatta navigation interface over BLE",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#111827",
+  "theme_color": "#111827"
+}
