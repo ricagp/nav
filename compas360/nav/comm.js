@@ -226,6 +226,7 @@ function encode_ui_binary(state_obj = ui_state) {
 }
 
 // Procesa una trama binaria de telemetría recibida desde el ESP32
+// Procesa una trama binaria de telemetría recibida desde el ESP32
 function CliRecvTel(buffer) {
     if (!parse_telemetry_binary(buffer)) {
         return false;
@@ -246,9 +247,7 @@ function CliRecvTel(buffer) {
         CliSendUI(ui_state, false);
     }
 
-    if (typeof render_dashboard === 'function') {
-        render_dashboard();
-    }
+    render_dashboard();
     return true;
 }
 
@@ -290,9 +289,7 @@ function CliRecvUI(buffer) {
         selected_wp_index = ui_state.target_id;
     }
 
-    if (typeof render_dashboard === 'function') {
-        render_dashboard();
-    }
+    render_dashboard();
     return true;
 }
 
@@ -334,9 +331,7 @@ function CliSendUI(uiState, isNewUserChange = true) {
     }
 
     const payload = encode_ui_binary(ui_state);
-    if (typeof render_dashboard === 'function') {
-        render_dashboard();
-    }
+    render_dashboard();
     if (ble_connected && ble_write_char) {
         send_ble_binary(payload);
         return true;

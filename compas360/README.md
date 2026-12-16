@@ -1,3 +1,51 @@
+# Protocolo Binario y Sincronización Cliente-Servidor
+
+Este documento resume el formato de tramas binarias, la sincronización multi-cliente mediante `tx_id` y la persistencia de transacciones en la tarjeta SD entre el cliente web y el servidor (`NavManager`).
+
+## 1. Formato de Tramas Binarias (Little-Endian)
+
+### `MsgTelemetry` (64 bytes)
+Trama periódica enviada por el servidor hacia los clientes con los datos de sensores y el identificador de transacción vigente:
+* `msg_id` (`uint32_t`): bit `31` en `0` (identifica mensaje de telemetría); los `16` bits bajos (`0x0000FFFF`) contienen el `tx_id` activo.
+* `millis` (`uint32_t`): marca de tiempo en milisegundos del sistema.
+* `unix_time` (`uint32_t`): segundos UTC desde `1970-01-01` (GPS NMEA RMC/ZDA).
+* Posición y movimiento GPS (`int32_t` / `uint32_t`): `lat` ($\text{deg} \times 10^7$), `lon` ($\text{deg} \times 10^7$), `sog` ($\text{kn} \times 100$), `cog` ($\text{deg} \times 100$), `gps_flags`.
+* Orientación y movimiento IMU (`int32_t`): `heading`, `roll`, `pitch` ($\text{deg} \times 100$) y velocidades angulares `gyro_x`, `gyro_y`, `gyro_z` ($^\circ/\text{s} \times 100$).
+* Viento aparente (`int32_t`): `awa` ($\text{deg} \times 100$), `aws` ($\text{kn} \times 100$).
+
+### `MsgUI` (84 bytes)
+Trama de estado y comandos de interfaz compartida entre clientes y servidor:
+* `msg_id` (`uint32_t`): bit `31` en `1` (`0x80000000`, identifica mensaje de UI); los `16` bits bajos contienen el `tx_id` asociado.
+* `millis` (`uint32_t`) y `unix_time` (`uint32_t`): marcas de tiempo de referencia.
+* Waypoints (`int32_t`): `wp0_lat`..`wp5_lat` y `wp0_lon`..`wp5_lon` en grados decimales $\times 10^7$.
+* Parámetros de regata, viento y rumbo (`int32_t` / `uint32_t`): `secs_start`, `tack_flags`, `twa` ($\text{deg} \times 100$), `tws` ($\text{kn} \times 100$), `target_id` y `aliade` ($\text{deg} \times 100$).
+
+### Registro en SD: `UiLogRecord` (148 bytes)
+Estructura empaquetada formada por la concatenación exacta de `MsgTelemetry` (64 bytes) y `MsgUI` (84 bytes):
+
+$$\text{sizeof(UiLogRecord)} = \text{sizeof(MsgTelemetry)} + \text{sizeof(MsgUI)} = 64 + 84 = 148\text{ bytes}$$
+
+## 2. Sincronización de Estado y `tx_id`
+
+* **Servidor como referencia:** el servidor mantiene el `tx_id` vigente y lo publica de forma continua en cada `MsgTelemetry`.
+* **Cambio iniciado por el usuario (`CliSendUI`):** cuando un cliente modifica un valor (por ejemplo, coordenadas de un waypoint o `target_id`), incrementa su `client_tx_id` (en aritmética de 16 bits), guarda una copia en `pending_ui_state` y envía `MsgUI` al servidor.
+* **Validación en el servidor (`SrvRecvUI`):**
+  * Si el `tx_id` entrante corresponde exactamente al siguiente esperado (`currentTxId + 1`) y la fecha/SD están inicializadas, el servidor acepta el cambio, actualiza su estado de UI y el `tx_id` de telemetría, y guarda la transacción en la SD.
+  * Si el `tx_id` entrante no coincide con el estado vigente (por ejemplo, tras un reinicio de un cliente cuyo `tx_id` empieza en `0` o por desfase con otro cliente), el servidor responde enviando su `MsgUI` actual.
+* **Detección de desfase desde telemetría (`CliRecvTel`):** si un cliente recibe una telemetría cuyo `tx_id` difiere de su `client_tx_id`, detecta que su estado está desfasado y envía su versión de `MsgUI` sin volver a incrementar `tx_id`, provocando la respuesta del servidor con el estado vigente.
+* **Aplicación en el cliente (`CliRecvUI`):** al recibir cualquier `MsgUI` válido desde el servidor, el cliente actualiza su estado local (`ui_state`), sincroniza `client_tx_id` con el `tx_id` recibido, limpia `pending_ui_state` y refresca la interfaz.
+
+## 3. Persistencia de Transacciones en la Tarjeta SD
+
+* **Archivos diarios:** al fijar la fecha UTC con un fix GPS válido y tener la SD montada (`SetDate`), el servidor abre los archivos `/YYYYMMDD_tel.bin` para el registro periódico de telemetría y `/YYYYMMDD_ui.bin` para el historial de transacciones de UI.
+* **Guardado de cada cambio aceptado:** cada vez que el servidor acepta una nueva transacción de UI (`incomingTxId == currentTxId + 1`), anexa un nuevo `UiLogRecord` al final de `/YYYYMMDD_ui.bin` (`FILE_APPEND`) y ejecuta `flush`, conservando la secuencia histórica de cambios guardados.
+* **Recuperación tras reinicio del servidor:** si el servidor se reinicia y existe `/YYYYMMDD_ui.bin` con uno o varios registros `UiLogRecord`, lee el último registro almacenado (`readLastRecord`), recupera el último estado de `MsgUI` guardado y restaura su `tx_id` tanto en `_lastUI` como en `_lastTel`. Así, cuando un cliente conecta o envía un `tx_id` desfasado tras el reinicio, el servidor puede devolver el último estado persistido. Si no existe historial previo para la fecha, inicializa el `tx_id` a `1`.
+
+
+
+
+
+
 # Funciones de `app_2.js` organizadas por tema
 
 ## Formateo
